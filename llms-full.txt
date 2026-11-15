@@ -5497,6 +5497,10 @@ listed in the repository’s [Changelog](../../CHANGELOG.md).
 
 - Connectivity errors can suggest that the gateway's Mac is asleep. Offline-device, certificate, configuration and decoding failures keep their own error message.
 
+### Changed
+
+- **Sign out is a red button, as on the watch.** In Settings, **Disconnect this iPhone** becomes a red **Sign out** button below the last card. It asks the same question as before: keep your sign-in on this iPhone, or sign out and forget it.
+
 ### Added
 
 - **Entities look and sound like themselves everywhere (digital identity, AbstractGateway 0.20).**
@@ -7190,6 +7194,10 @@ iPhone app); the Python package's history is in
 [../../CHANGELOG.md](../../CHANGELOG.md).
 
 ## [Unreleased]
+
+### Changed
+
+- Settings shows the build number next to the version on the **About** row, for example `0.17.0 (41)`, so you can tell two installs of the same version apart without opening About.
 
 ### Fixed
 

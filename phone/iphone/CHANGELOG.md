@@ -9,6 +9,10 @@ listed in the repository’s [Changelog](../../CHANGELOG.md).
 
 - Connectivity errors can suggest that the gateway's Mac is asleep. Offline-device, certificate, configuration and decoding failures keep their own error message.
 
+### Changed
+
+- **Sign out is a red button, as on the watch.** In Settings, **Disconnect this iPhone** becomes a red **Sign out** button below the last card. It asks the same question as before: keep your sign-in on this iPhone, or sign out and forget it.
+
 ### Added
 
 - **Entities look and sound like themselves everywhere (digital identity, AbstractGateway 0.20).**

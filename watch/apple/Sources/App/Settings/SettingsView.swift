@@ -83,7 +83,9 @@ struct SettingsView: View {
                         HStack {
                             Text("About").font(.rounded(.footnote, weight: .semibold)).foregroundStyle(Theme.text)
                             Spacer(minLength: 4)
-                            Text(AppIdentity.version).font(.rounded(.footnote)).foregroundStyle(Theme.muted)
+                            // Version and build: two installs of one version differ only by the build.
+                            Text("\(AppIdentity.version) (\(AppIdentity.build))").font(.rounded(.footnote)).foregroundStyle(Theme.muted)
+                                .lineLimit(1).minimumScaleFactor(0.8)
                             Image(systemName: "chevron.right").font(.caption2).foregroundStyle(Theme.muted)
                         }
                     }

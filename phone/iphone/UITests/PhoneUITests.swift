@@ -1450,7 +1450,10 @@ final class OfflineSignOutPhoneUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10))
         for _ in 0..<7 where !button.exists || !button.isHittable { app.swipeUp() }
         XCTAssertTrue(button.exists && button.isHittable)
+        XCTAssertEqual(button.label, "Sign out")
+        let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "Settings — Sign out"; shot.lifetime = .keepAlways; add(shot)
         button.tap()
+        XCTAssertTrue(app.staticTexts["Sign out?"].waitForExistence(timeout: 5))
         let choice = app.buttons[keep ? "Keep my sign-in" : "Sign out and forget"].firstMatch
         XCTAssertTrue(choice.waitForExistence(timeout: 5))
         choice.tap()

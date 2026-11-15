@@ -11,7 +11,24 @@ enum PhoneTheme {
     static let amber = Color(red: 1, green: 0.77, blue: 0.43)
     static let tool = lavender
     static let approval = amber
+    /// Sign out: the same red as the watch's Sign out button (`Theme.redButton`).
+    static let redButton = Color(red: 185 / 255, green: 28 / 255, blue: 28 / 255)
     static var stroke: Color { .white.opacity(0.09) }
+}
+
+/// A filled capsule with white words, the watch's `FilledButtonStyle`: Sign out is the same red
+/// button on the iPhone and on the watch.
+struct FilledCapsuleButtonStyle: ButtonStyle {
+    let fill: Color
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.body.weight(.semibold)).foregroundStyle(.white)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 16).padding(.vertical, 6)
+            .frame(maxWidth: .infinity, minHeight: 50)
+            .background(fill.opacity(configuration.isPressed ? 0.7 : 1), in: Capsule())
+            .contentShape(Capsule())
+    }
 }
 
 struct NavigationCaption: View {

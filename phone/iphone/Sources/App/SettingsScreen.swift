@@ -43,11 +43,17 @@ struct SettingsScreen: View {
                     Link("Source & community", destination: URL(string: "https://github.com/lpalbou/AbstractAssistant")!)
                     Link("Get in touch", destination: URL(string: "mailto:contact@abstractframework.ai")!)
                 }
-                Section { Button(store.isDemo ? "Leave demo" : "Disconnect this iPhone", role: .destructive) { confirm = true }.accessibilityIdentifier("settings.signout") }
+                // The same red button as on the watch, standing on its own below the last card.
+                Section {
+                    Button(store.isDemo ? "Leave demo" : "Sign out", role: .destructive) { confirm = true }
+                        .buttonStyle(FilledCapsuleButtonStyle(fill: PhoneTheme.redButton))
+                        .accessibilityIdentifier("settings.signout")
+                        .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                }
             }.scrollContentBackground(.hidden).background(PhoneTheme.ground).navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
                 .sheet(isPresented: $tools) { ConversationToolsScreen(scope: .settings) }
-                .confirmationDialog(store.isDemo ? "Leave the demo?" : "Disconnect this iPhone?", isPresented: $confirm, titleVisibility: .visible) {
+                .confirmationDialog(store.isDemo ? "Leave the demo?" : "Sign out?", isPresented: $confirm, titleVisibility: .visible) {
                     if !store.isDemo {
                         Button("Keep my sign-in") { onDisconnect(true) }.accessibilityIdentifier("signout.keep")
                     }
