@@ -747,6 +747,7 @@ class GatewayWorker(QThread):
             if state["first"] and attach:
                 projector.suppress_history(view)
             state["first"] = False
+            state["status"] = str(view.get("status") or "").strip().lower()
             self._view_stats = stats_from_view(view)
             for art in view.get("artifacts") or []:
                 if "output" in str(art.get("path") or ""):
@@ -769,7 +770,7 @@ class GatewayWorker(QThread):
             on_online=self._mark_online,
             on_live=self._handle_delta,
             on_mode=_on_mode,
-            on_host=self._on_gateway_paused,
+            on_host=lambda paused: self._on_gateway_paused(paused, run_status=state.get("status", "")),
         )
         view = fold.view or {}
         status = str(view.get("status") or "").strip().lower()
@@ -911,10 +912,15 @@ class GatewayWorker(QThread):
         self.event_emitted.emit({"type": "connection", "state": "offline", "reason": str(reason or "")})
         self.event_emitted.emit({"type": "status", "status": "offline", "reason": str(reason or "")})
 
-    def _on_gateway_paused(self, paused: bool) -> None:
+    def _on_gateway_paused(self, paused: bool, *, run_status: str = "") -> None:
         """The gateway-wide pause, from the run's view stream (`event: host`): the message
-        waits, said as its own status; when execution resumes the run is thinking again."""
-        self.event_emitted.emit({"type": "status", "status": "gateway_paused" if paused else "thinking"})
+        waits, said as its own status; when execution resumes the run goes back to what its
+        view says (a run waiting for the person stays "waiting", otherwise "thinking")."""
+        if paused:
+            status = "gateway_paused"
+        else:
+            status = "waiting" if run_status == "waiting" else "thinking"
+        self.event_emitted.emit({"type": "status", "status": status})
 
     def _mark_online(self) -> None:
         if not self._offline:

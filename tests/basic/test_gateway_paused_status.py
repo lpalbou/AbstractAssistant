@@ -125,7 +125,10 @@ class _Signal:
 
 
 @pytest.mark.basic
-def test_the_worker_says_paused_then_thinking_again() -> None:
+@pytest.mark.parametrize("run_status, resumed", [("running", "thinking"), ("waiting", "waiting")])
+def test_the_worker_says_paused_then_the_runs_own_status_again(run_status: str, resumed: str) -> None:
+    """On resume the run goes back to what its view says: a run waiting for the person (an
+    approval, a question) is "waiting" again, never "thinking"."""
     pytest.importorskip("abstractruntime.replay")
 
     class _Gw:
@@ -133,7 +136,7 @@ def test_the_worker_says_paused_then_thinking_again() -> None:
             return True
 
         def get_run_view(self, **kw):
-            return 200, '"run-1:1"', _view("running")
+            return 200, '"run-1:1"', _view(run_status)
 
         def stream_run_view(self, *, on_frame, on_open=None, **kw):
             on_open()
@@ -153,8 +156,8 @@ def test_the_worker_says_paused_then_thinking_again() -> None:
     worker.error_occurred = _Signal()
     worker._follow_view(run_id=ROOT, attach=False)
     statuses = [e["status"] for e in worker.event_emitted.items if e.get("type") == "status"]
-    # The view's own status first (a running run), then the pause, then thinking on resume.
-    assert statuses[-2:] == ["gateway_paused", "thinking"], worker.event_emitted.items
+    # The view's own status first, then the pause, then the run's own status on resume.
+    assert statuses[-2:] == ["gateway_paused", resumed], worker.event_emitted.items
     assert statuses.count("gateway_paused") == 1
 
 
