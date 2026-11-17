@@ -59,12 +59,17 @@ __all__ = [
     "ThinkingDotsWidget",
     "ACTIVITY_QSS",
     "format_duration",
+    "GATEWAY_PAUSED_TEXT",
 ]
 
 
 # --------------------------------------------------------------------------- #
 # Text helpers (model half)
 # --------------------------------------------------------------------------- #
+
+# The run's status while AbstractGateway is paused process-wide (the worker's `status:
+# gateway_paused`, from the run stream's `event: host`): the message is kept and waits.
+GATEWAY_PAUSED_TEXT = "AbstractGateway is paused — your message waits until you resume it from the menu-bar icon."
 
 _DETAIL_MAX_CHARS = 90
 _PROMPT_MAX_CHARS = 80
@@ -253,6 +258,7 @@ class RunActivityModel:
         self._wait_occurrences: Dict[str, int] = {}
         self._offline_step_id: Optional[str] = None
         self._paused = False
+        self._gateway_paused = False
 
     # -- lookups ----------------------------------------------------------- #
 
@@ -823,6 +829,8 @@ class RunActivityModel:
             )
             self._offline_step_id = step.step_id
             return [step.step_id]
+        # The gateway-wide pause lasts until the next status (the worker says "thinking" on resume).
+        self._gateway_paused = text == "gateway_paused"
         changed: List[str] = []
         if self._offline_step_id:
             step = self.step(self._offline_step_id)
@@ -892,6 +900,8 @@ class RunActivityModel:
                 "failed": "Failed",
                 "error": "Failed",
             }.get(self.final_status, self.final_status.capitalize() or "Done")
+        if self._gateway_paused:
+            return GATEWAY_PAUSED_TEXT
         last = self.steps[-1] if self.steps else None
         if last is not None and last.kind in _LOCAL_KINDS:
             if last.kind == "steer":
@@ -935,6 +945,8 @@ class RunActivityModel:
     def header_tone(self) -> str:
         if self.finished:
             return "danger" if self.final_status in ("failed", "error") else "ok"
+        if self._gateway_paused:
+            return "paused"
         last = self.steps[-1] if self.steps else None
         if last is not None and last.kind in _LOCAL_KINDS:
             return last.tone or "info"

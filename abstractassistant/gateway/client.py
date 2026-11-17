@@ -158,6 +158,12 @@ def _retry_after_s(headers: Dict[str, str]) -> Optional[float]:
     return n if n > 0 else None
 
 
+def _runner_warning(out: Dict[str, Any]) -> Optional[str]:
+    """`runner_warning` of a `POST runs/start` answer (gateways that send none: None)."""
+    text = out.get("runner_warning") if isinstance(out, dict) else None
+    return text.strip() if isinstance(text, str) and text.strip() else None
+
+
 def _decode_bytes(raw: bytes, *, label: str) -> str:
     try:
         return raw.decode("utf-8")
@@ -323,6 +329,11 @@ class GatewayClient:
 
     #: ``resolved_workflow`` of the last successful ``start_run`` (contract D).
     last_resolved_workflow: Optional[Dict[str, Any]] = None
+    #: ``runner_warning`` of the last successful start (``start_run`` / ``start_run_with_mentions``):
+    #: the gateway's sentence when the run was accepted but may not start now (execution paused,
+    #: or no runner ticks its data dir); None when it said nothing. Never parsed: the pause
+    #: itself is read from the run streams' structured ``event: host``.
+    last_runner_warning: Optional[str] = None
 
     def __init__(self, cfg: GatewayClientConfig) -> None:
         self._cfg = GatewayClientConfig(
@@ -586,6 +597,7 @@ class GatewayClient:
             raise RuntimeError("start_run: missing run_id")
         resolved = out.get("resolved_workflow")
         self.last_resolved_workflow = dict(resolved) if isinstance(resolved, dict) else None
+        self.last_runner_warning = _runner_warning(out)
         return run_id.strip()
 
     def _request_json_coded(
@@ -672,6 +684,7 @@ class GatewayClient:
             if not turn_id:
                 raise RuntimeError("The gateway kept the message for the entities but returned no turn id.")
             self.last_resolved_workflow = None
+            self.last_runner_warning = None
             return {"agent": agent, "run_id": "", "turn_id": turn_id}
         if agent != "started":
             raise RuntimeError(f"The gateway answered the message with an unknown routing {agent!r}.")
@@ -680,6 +693,7 @@ class GatewayClient:
             raise RuntimeError("The gateway accepted the message but returned no run id.")
         resolved = out.get("resolved_workflow")
         self.last_resolved_workflow = dict(resolved) if isinstance(resolved, dict) else None
+        self.last_runner_warning = _runner_warning(out)
         return {"agent": agent, "run_id": run_id, "turn_id": str(out.get("turn_id") or "").strip() or run_id}
 
     def list_entities(self) -> Dict[str, Any]:
@@ -1035,7 +1049,9 @@ class GatewayClient:
         """Follow ``GET /runs/{run_id}/view/stream`` (SSE).
 
         ``on_frame(event, id, data)`` receives ``view`` (the whole view), ``delta`` (``id`` =
-        the cursor token after it) and ``done``; returning False stops. ``last_event_id`` is
+        the cursor token after it), ``done`` and ``host`` (the gateway-wide pause,
+        ``{paused: bool, paused_at, paused_by, reason}``, ``id`` empty; older gateways never send
+        it); returning False stops. ``last_event_id`` is
         sent as ``Last-Event-ID`` (resume: the gateway sends nothing, one delta, or the whole
         view). Keep-alive comments count as activity for ``max_idle_s``. ``on_open()`` runs once the
         stream is connected (a reconnect that only gets keep-alives is still back online). A frame
@@ -1061,6 +1077,20 @@ class GatewayClient:
                     last_activity = time.monotonic()
                     text = _decode_bytes(raw, label="stream_run_view")
                     for ev in parser.push(text):
+                        if ev.event == "host":
+                            # The gateway-wide pause (`{paused, paused_at, paused_by, reason}`, no
+                            # `id:`): sent on open while paused and on every change. It is not part
+                            # of the view, so a frame we cannot read is skipped, never a reconnect.
+                            try:
+                                host = json.loads(ev.data) if ev.data else None
+                            except Exception:
+                                host = None
+                            if not isinstance(host, dict) or not isinstance(host.get("paused"), bool):
+                                warnings.warn(f"#FALLBACK: stream_run_view: unreadable host frame {ev.data!r}; skipped")
+                                continue
+                            if on_frame("host", "", host) is False:
+                                return
+                            continue
                         if ev.event not in {"view", "delta", "done"}:
                             continue
                         try:

@@ -170,7 +170,7 @@ from .core.workspace_images import (
     workspace_relative_path,
     workspace_relative_to_root,
 )
-from .ui.activity import RunActivityCard, RunActivityModel, build_activity_qss
+from .ui.activity import GATEWAY_PAUSED_TEXT, RunActivityCard, RunActivityModel, build_activity_qss
 from .core.mentions import (
     MENTIONS_UNAVAILABLE,
     AvatarLook,
@@ -10409,6 +10409,22 @@ class AssistantPalette(QMainWindow):
             if status_lower == "offline":
                 # Rendered by the `connection` event; the run is still busy.
                 return
+            if status_lower == "gateway_paused":
+                # AbstractGateway is paused process-wide (the run stream's `event: host`): the
+                # message is kept and waits, said instead of "thinking" until it resumes.
+                self._gateway_paused_shown = True
+                self._run_busy = True
+                self._set_status("AbstractGateway paused", tone="warn")
+                self._set_history_status(GATEWAY_PAUSED_TEXT, tone="busy", badge_tone="paused")
+                self._refresh_tray_feedback()
+                return
+            if self._state("_gateway_paused_shown", False):
+                # Resumed (or the run moved on): the paused sentence gives way to the run's status.
+                self._gateway_paused_shown = False
+                if status_lower == "thinking":
+                    self._set_history_status("Thinking…", tone="busy", badge_tone="thinking")
+                else:
+                    self._set_history_status()
             inactive_statuses = {
                 "completed",
                 "complete",
