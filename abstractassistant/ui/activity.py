@@ -69,7 +69,7 @@ __all__ = [
 
 # The run's status while AbstractGateway is paused process-wide (the worker's `status:
 # gateway_paused`, from the run stream's `event: host`): the message is kept and waits.
-GATEWAY_PAUSED_TEXT = "AbstractGateway is paused — your message waits until you resume it from the menu-bar icon."
+GATEWAY_PAUSED_TEXT = "AbstractGateway is paused — your message waits until it is resumed."
 
 _DETAIL_MAX_CHARS = 90
 _PROMPT_MAX_CHARS = 80
