@@ -45,16 +45,33 @@ W = EDIT_WORDS["edit"]
 # ------------------------------------------------------------ S. vendoring
 
 
+# The two files below are byte copies of AbstractUIC's canonical ones (ui-kit 0.9.31). The kit is
+# another repository: this repository's CI has no checkout of it, so the copies are pinned by the
+# kit files' sha256 (always checked), and compared byte for byte with the kit itself wherever it
+# is checked out beside this repository (a developer's workspace). To take a new kit version:
+# copy the kit's file and update its hash here in the same change.
+KIT_WORDS_SHA256 = "a064042a151b0148bcc02159a8fcbfe14003bee50740bd1652e68fe439385993"
+KIT_CASES_SHA256 = "80c2459589225b7b5bbd01fe8bc08afb1e1bd1c110bdc3ab76ccb55f340bfae9"
+
+
+def _sha256(path: Path) -> str:
+    import hashlib
+
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 @pytest.mark.basic
 def test_the_edit_words_are_a_byte_copy_of_the_kits() -> None:
-    assert KIT_WORDS.is_file(), f"the kit's canonical words are missing: {KIT_WORDS}"
-    assert WORDS_ASSET.read_bytes() == KIT_WORDS.read_bytes(), "automation_edit_words.json drifted from the kit's copy"
+    assert _sha256(WORDS_ASSET) == KIT_WORDS_SHA256, "automation_edit_words.json is not the kit's file (ui-kit 0.9.31)"
+    if KIT_WORDS.is_file():
+        assert WORDS_ASSET.read_bytes() == KIT_WORDS.read_bytes(), "automation_edit_words.json drifted from the kit's copy"
 
 
 @pytest.mark.basic
 def test_the_model_cases_are_a_byte_copy_of_the_kits() -> None:
-    assert KIT_CASES.is_file(), f"the kit's canonical model cases are missing: {KIT_CASES}"
-    assert CASES.read_bytes() == KIT_CASES.read_bytes(), "automation_model_cases.json drifted from the kit's copy"
+    assert _sha256(CASES) == KIT_CASES_SHA256, "automation_model_cases.json is not the kit's file (ui-kit 0.9.31)"
+    if KIT_CASES.is_file():
+        assert CASES.read_bytes() == KIT_CASES.read_bytes(), "automation_model_cases.json drifted from the kit's copy"
 
 
 # ---------------------------------------------- the model mapping (shared cases)
