@@ -89,6 +89,7 @@ from ..core.automations import (
     context_mode_text,
     continued_line,
     next_run_chip,
+    restarted_notice,
     occurrence_system_line,
     schedule_chip,
     split_trigger_envelope,
@@ -1589,6 +1590,8 @@ class AutomationView(QFrame):
         self.pending: Optional[str] = None
         self._pending_before: Dict[str, Any] = {}
         self._pending_token = 0
+        # The command in flight came from the stopped automation's Restart (its confirmation line).
+        self._restarting = False
         self.next_cursor: Optional[str] = None
         self.busy = False
         self.pairs: List[OccurrencePair] = []
@@ -1842,10 +1845,22 @@ class AutomationView(QFrame):
         self.notice_label = _text_label("", "autoViewNotice", parent=self)
         self.notice_label.hide()
         top.addWidget(self.notice_label)
-        # A failed automation (it stopped, spec D): what to do, and the gateway's own sentence.
-        self.failed_label = _text_label("", "autoFailed", parent=self)
+        # A failed automation (it stopped, spec D): what happened, the gateway's own sentence, and
+        # the Restart that fixes it (the kit's notice: `automation.resume`), always together.
+        self.failed_row = QWidget(self)
+        fr = QHBoxLayout(self.failed_row)
+        fr.setContentsMargins(0, 0, 0, 0)
+        self.failed_label = _text_label("", "autoFailed", parent=self.failed_row)
+        fr.addWidget(self.failed_label, 1)
+        failed_words = EDIT_WORDS["failed"]
+        self.restart_button = _button(str(failed_words["restart"]), "autoPrimary", parent=self.failed_row, tooltip=str(failed_words["restart_hint"]))
+        self.restart_button.setAccessibleDescription(str(failed_words["restart_hint"]))
+        self.restart_button.clicked.connect(lambda _=False: self._on_restart())
+        fr.addWidget(self.restart_button, 0, Qt.AlignBottom)
+        self.restart_button.hide()
         self.failed_label.hide()
-        top.addWidget(self.failed_label)
+        self.failed_row.hide()
+        top.addWidget(self.failed_row)
         self.paused_label = _text_label("", "autoAttention", parent=self)
         self.paused_label.hide()
         top.addWidget(self.paused_label)
@@ -1944,17 +1959,19 @@ class AutomationView(QFrame):
         self.attention_label.setVisible(bool(lines))
         failed = summary.get("status") == "failed"
         reason = summary.get("failed_reason")
-        # The served `failed_reason` is a whole sentence that already says what to do: shown alone
-        # (final gate: with the explain line in front, "turn it back on" was said twice). Without a
-        # served reason, the words file's explain line, and only when the gateway lets the
-        # automation be turned back on (`resume` listed).
-        revivable = "resume" in set(summary.get("capabilities") or ())
+        # Two lines, as the kit's notice: the words file's explain line ("… has not restarted by
+        # itself. You can restart it now.") with the Restart button, on the button's own condition
+        # (the kit's `automationControls().resume.enabled`), then the served `failed_reason` (a plain
+        # fact: what happened and when) on its own line. Without Restart the served reason alone:
+        # the explain line would promise a restart nobody can do.
+        restartable = failed and automation_controls(summary)["resume"][0]
+        failed_lines = [str(EDIT_WORDS["failed"]["explain"])] if restartable else []
         if isinstance(reason, str) and reason.strip():
-            failed_lines = [reason.strip()]
-        else:
-            failed_lines = [str(EDIT_WORDS["failed"]["explain"])] if revivable else []
+            failed_lines.append(reason.strip())
         self.failed_label.setText("\n".join(failed_lines) if failed else "")
         self.failed_label.setVisible(failed and bool(failed_lines))
+        self.restart_button.setVisible(restartable)
+        self.failed_row.setVisible(failed and bool(failed_lines))
         # A paused automation says why when the gateway does (`paused_reason`: its flow is not
         # installed, an admin made its workflow unavailable), as served.
         paused = summary.get("paused_reason")
@@ -2138,6 +2155,8 @@ class AutomationView(QFrame):
         switch.set_unavailable(None if enabled else reason, short=active_short_reason(self.summary, reason))
 
     def _apply_controls(self) -> None:
+        # Restart: one command at a time, like every control (disabled while one is in flight).
+        self.restart_button.setEnabled(bool(self.summary) and self.pending is None and not self.busy)
         if not self.summary:
             self._apply_active_switch(None)
             for button in self.control_buttons.values():
@@ -2463,6 +2482,14 @@ class AutomationView(QFrame):
         self.begin_pending(control)
         self.control_requested.emit(control)
 
+    def _on_restart(self) -> None:
+        """The stopped automation's Restart (the kit's notice action): `automation.resume`, once;
+        once the gateway has it running again the view says "Back on. Next run: …"."""
+        if self.pending is not None or not self.summary or not automation_controls(self.summary, busy=self.busy)["resume"][0]:
+            return
+        self._restarting = True
+        self._on_control("resume")
+
     def _confirm_archive(self) -> None:
         self.archive_confirm.hide()
         if self.pending is not None:
@@ -2522,8 +2549,9 @@ class AutomationView(QFrame):
         timer.timeout.connect(timer.deleteLater)
         timer.start(self.PENDING_TIMEOUT_MS)
 
-    def end_pending(self, error: str = "") -> None:
-        """Back to the normal controls: confirmed (``error`` empty) or failed."""
+    def end_pending(self, error: str = "", *, confirmed: bool = False) -> None:
+        """Back to the normal controls: ``confirmed`` by the gateway's state, or failed (``error``,
+        or the caller sets it)."""
         if self.pending is None:
             return
         button = self.control_buttons.get(self.pending)
@@ -2533,9 +2561,13 @@ class AutomationView(QFrame):
             self.set_notice("")
         self.pending = None
         self._pending_before = {}
+        restarted = self._restarting
+        self._restarting = False
         self._apply_controls()
         if error:
             self.set_error(error)
+        elif restarted and confirmed:
+            self.set_notice(restarted_notice(self.summary))
 
     def _expire_pending(self, token: int) -> None:
         if self.pending is not None and token == self._pending_token:
@@ -2543,7 +2575,7 @@ class AutomationView(QFrame):
 
     def _check_pending(self) -> None:
         if self.pending is not None and self.summary and command_confirmed(self.pending, self._pending_before, self.summary):
-            self.end_pending()
+            self.end_pending(confirmed=True)
 
     def _edit_kind(self) -> Optional[str]:
         """The schedule kind chosen in Edit (None: this automation's kind is not edited here)."""

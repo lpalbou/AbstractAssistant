@@ -48,7 +48,7 @@
     "dist/public_approval.js": "c579bb91a35fbb9ad58ac3b835514c006892e88102fa76bda5ac7bcb1774e5eb",
     "dist/present_interaction.js": "eb2bebea41bf9beff3671766c74957ff0fa90daa342c583753d33f1e410ab08c",
     "dist/conversation.js": "fed08a2bd0b895122779291da50134d2fc9cc58b340a2a03133a099b7bc00cea",
-    "src/panel_chat.css": "ec9d541d03c43492ac0ed28e092f1b941b151310285e7cfc09ce2b865cac1074"
+    "src/panel_chat.css": "61ff720870d55ed30ec0c1c69767befcc30d3d06924d86694f842141ff0a3fc9"
   },
   "artifacts": {
     "conversation.js": "5543b7352805f161d970a3670023f3429297967b418b1c44a5028080bf86bd9c",
@@ -108,6 +108,6 @@
     "workflow_runtime.d.ts": "efbb3beee0000a17572909bba40f7bce1373e03303f0cd7db7a6cfac81c6d51b",
     "working_dots.d.ts": "73b7268e0ccd5ba8bd8ecc826ad52d771ab3711de3fa1b376393a56fa37141e1",
     "workspace_browser.d.ts": "15a20e5e6075b5ef3393844002616cdec5812ef2a7af99b297b0f1375327cf7e",
-    "conversation.css": "ec9d541d03c43492ac0ed28e092f1b941b151310285e7cfc09ce2b865cac1074"
+    "conversation.css": "61ff720870d55ed30ec0c1c69767befcc30d3d06924d86694f842141ff0a3fc9"
   }
 }

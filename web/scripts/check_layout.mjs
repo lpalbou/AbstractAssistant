@@ -55,7 +55,7 @@ const automationRows = [
   automation("auto-long", LONG, "active", "active"),
   automation("auto-notes", "Consolidate my notes", "paused", "paused", { occurrence_count: 0, next_run_at: undefined }),
   // Spec D: an automation that stopped (Failed · 1, open by default), which can be turned back on.
-  automation("auto-broken", "Broken digest", "failed", "failed", { next_run_at: undefined, failed_reason: "Its flow digest@0.0.9 is no longer installed. Choose another flow, then turn it back on.",
+  automation("auto-broken", "Broken digest", "failed", "failed", { next_run_at: undefined, failed_reason: "It stopped on 7 Nov while starting run #38.",
     capabilities: ["revise", "resume", "archive", "discuss"] }),
   // Spec C: a run in progress (its live line is served on the detail route only).
   automation("auto-running", "Watch the news", "active", "active", { current_occurrence: { index: 4, run_id: "occ-run-4", attempt: 1, status: "running" } }),
@@ -271,7 +271,7 @@ try {
   // automation's page, Edit (the kit's form), a failed one, a running one, and New, at
   // every width including a 400 px phone, light and dark: nothing scrolls sideways, nothing is off
   // screen, every control reaches 44 px on touch and the app's own everywhere.
-  for (const [w, h] of [[400, 860], [760, 900], [1024, 768], [1440, 900]]) {
+  for (const [w, h] of [[360, 780], [375, 812], [400, 860], [430, 932], [760, 900], [1024, 768], [1440, 900]]) {
     for (const scheme of ["light", "dark"]) {
       const touch = w < 1024;
       const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: scheme, hasTouch: touch, isMobile: touch });
@@ -357,14 +357,25 @@ try {
       await page.locator('.af-auto-headcard [data-fact="failed"]').waitFor();
       await page.locator(".aa-automation-page .pc-chat-item").first().waitFor();
       if (await page.locator(".af-auto-headcard").getByText("Ended").count()) failures.push(`${tag}: a failed automation that can be resumed reads "Ended"`);
-      // The served reason alone (a whole sentence that says what to do), and the page's own Active switch.
-      if ((await page.locator('.af-auto-headcard [data-fact="failed"]').textContent())?.trim() !== "Its flow digest@0.0.9 is no longer installed. Choose another flow, then turn it back on.")
-        failures.push(`${tag}: the failed note is not the served reason alone`);
+      // Two lines: the kit's explanation, then the served reason (a plain fact); and the page's own Active switch.
+      const noteLines = (await page.locator('.af-auto-headcard [data-fact="failed"] .af-auto__notice-words > span').allTextContents()).map((t) => t.trim());
+      if (JSON.stringify(noteLines) !== JSON.stringify(["This automation hit a problem and has not restarted by itself. You can restart it now.", "It stopped on 7 Nov while starting run #38."]))
+        failures.push(`${tag}: the failed note is not the explanation then the served reason: ${JSON.stringify(noteLines)}`);
       const pageSwitch = page.locator('.af-auto-headcard [data-action="active"]');
       if (!(await pageSwitch.count()) || (await pageSwitch.getAttribute("aria-checked")) !== "false" || (await pageSwitch.isDisabled()))
         failures.push(`${tag}: a failed automation's page has no Active switch (off, enabled)`);
       await measureView(page, `${tag}-failed`, errors);
       if (shots) await page.screenshot({ path: join(shots, `${tag}-failed.png`) });
+      // A paused automation's header (the switch off, Run now there): the same one row.
+      await openNav();
+      await page.getByRole("button", { name: /Consolidate my notes/ }).first().click();
+      await page.locator(".af-auto-headcard .af-auto__controls").waitFor();
+      await page.waitForTimeout(150);
+      await measureView(page, `${tag}-paused`, errors);
+      if (shots) await page.screenshot({ path: join(shots, `${tag}-paused.png`) });
+      await openNav();
+      await page.getByRole("button", { name: /Broken digest/ }).first().click();
+      await page.locator('.af-auto-headcard [data-fact="failed"]').waitFor();
       await page.locator('.af-auto-headcard [data-action="edit"]').click();
       const active = page.locator('.aa-edit__active [data-action="active"]');
       await active.waitFor();
@@ -445,24 +456,63 @@ try {
   server.close();
 }
 
-/** No sideways scroll, nothing off screen, 44 px targets (touch: all; mouse: the app's own). */
+/**
+ * No sideways scroll, nothing off screen, 44 px targets (touch: all; mouse: the app's own).
+ * A control in a row that scrolls sideways (the header card's chips on a phone: one row you swipe,
+ * by design) is measured where a swipe brings it, and must then be wholly on screen. A pill that
+ * keeps its geometry and grows an invisible 44 px hit area (the kit's `::after` rule for chips)
+ * counts that area only when a tap 21 px above, below, left and right of its centre lands on it.
+ */
 async function measureView(page, tag, errors) {
   const m = await page.evaluate(() => {
     const vw = window.innerWidth;
     const coarse = matchMedia("(pointer: coarse)").matches;
     const visible = (e) => { const r = e.getBoundingClientRect(); const st = getComputedStyle(e); return r.width > 0 && r.height > 0 && st.visibility !== "hidden" && st.display !== "none"; };
+    const swipeRow = (e) => {
+      for (let p = e.parentElement; p && p !== document.body; p = p.parentElement) {
+        if (["auto", "scroll"].includes(getComputedStyle(p).overflowX) && p.scrollWidth > p.clientWidth + 1) return p;
+      }
+      return null;
+    };
+    const hitArea = (e, r) => {
+      const a = getComputedStyle(e, "::after");
+      if (a.content === "none" || a.position !== "absolute") return null;
+      const w = parseFloat(a.width);
+      const h = parseFloat(a.height);
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      const lands = [[cx, cy - 21], [cx, cy + 21], [cx - 21, cy], [cx + 21, cy]].every(([x, y]) => {
+        const hit = document.elementFromPoint(x, y);
+        return Boolean(hit) && (hit === e || e.contains(hit));
+      });
+      return lands ? { w: Math.max(w, r.width), h: Math.max(h, r.height) } : null;
+    };
     // A search input's target is its 44 px label (.aa-search), as in the conversation list.
     const targets = [...document.querySelectorAll("button, a[href], input, select, textarea, .aa-search")].filter((e) => !e.matches(".aa-search input"));
     const boxes = targets.filter(visible).map((b) => {
+      const row = swipeRow(b);
+      const kept = row ? row.scrollLeft : 0;
+      if (row) b.scrollIntoView({ block: "nearest", inline: "nearest" });
       const r = b.getBoundingClientRect();
+      const area = hitArea(b, r);
+      if (row) row.scrollLeft = kept;
       const own = Boolean(b.closest("[class*='aa-']")) && !b.closest("[class*='pc-'], [class*='af-']");
       const inline = b.matches("a.pc-md_link") || b.matches("input[type=checkbox], input[type=radio]");
-      return { t: (b.getAttribute("aria-label") || b.textContent || b.getAttribute("placeholder") || b.tagName).trim().slice(0, 24), w: Math.round(r.width), h: Math.round(r.height), left: Math.round(r.left), right: Math.round(r.right), sized: (coarse || own) && !inline };
+      return { t: (b.getAttribute("aria-label") || b.textContent || b.getAttribute("placeholder") || b.tagName).trim().slice(0, 24), w: Math.round(area?.w ?? r.width), h: Math.round(area?.h ?? r.height), left: Math.round(r.left), right: Math.round(r.right), sized: (coarse || own) && !inline };
     });
-    return { scrollWidth: document.documentElement.scrollWidth, clientWidth: document.documentElement.clientWidth,
+    // An automation's header: its controls share ONE row (every control overlaps every other
+    // vertically) and the card never scrolls sideways (operator 2026-11-28: no second row).
+    const row = document.querySelector(".af-auto-headcard .af-auto__controls");
+    const kids = row ? [...row.children].filter(visible).map((c) => c.getBoundingClientRect()) : [];
+    const header = row
+      ? { oneRow: Math.max(...kids.map((k) => k.top)) < Math.min(...kids.map((k) => k.bottom)), count: kids.length, cardScrolls: row.closest(".af-auto-headcard").scrollWidth > row.closest(".af-auto-headcard").clientWidth }
+      : null;
+    return { header, scrollWidth: document.documentElement.scrollWidth, clientWidth: document.documentElement.clientWidth,
       offscreen: boxes.filter((b) => b.right > vw + 0.5 || b.left < -0.5), small: boxes.filter((b) => b.sized && (b.w < 44 || b.h < 44)) };
   });
   if (m.scrollWidth > m.clientWidth) failures.push(`${tag}: the page scrolls sideways (${m.scrollWidth} > ${m.clientWidth})`);
+  if (m.header && !m.header.oneRow) failures.push(`${tag}: the header's ${m.header.count} controls are not on one row`);
+  if (m.header?.cardScrolls) failures.push(`${tag}: the header card scrolls sideways`);
   for (const b of m.offscreen) failures.push(`${tag}: "${b.t}" is off screen (${b.left}..${b.right})`);
   for (const b of m.small) failures.push(`${tag}: "${b.t}" is ${b.w}x${b.h}, under 44 px`);
   void errors;

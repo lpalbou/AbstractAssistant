@@ -123,10 +123,11 @@ describe("an automation's page: the kit's header card, then the shared chat of i
 
   const failedRow = (extra: Record<string, unknown> = {}) => summary("f", "failed", "failed", { capabilities: ["revise", "resume", "archive", "discuss"], ...extra });
 
-  it("failed and resumable: the served reason once, the Active switch off and enabled, Edit enabled", () => {
-    const reason = "Its flow is gone. Choose another one in Edit, then turn it back on.";
+  it("failed and resumable: the explanation, then the served reason once, the Active switch off and enabled, Edit enabled", () => {
+    const reason = "It stopped on 7 Nov while starting run #38.";
     const html = page(failedRow({ failed_reason: reason }));
     expect(html.split(reason).length - 1).toBe(1);
+    expect(html).toContain(`<span>This automation hit a problem and has not restarted by itself. You can restart it now.</span><span data-fact="failed_reason">${reason}</span>`);
     const sw = /<[^>]*data-action="active"[^>]*>/.exec(html)?.[0] ?? "";
     expect(sw).toContain('aria-checked="false"');
     expect(sw).not.toMatch(/aria-disabled="true"|disabled=""/);

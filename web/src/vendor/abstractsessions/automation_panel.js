@@ -223,7 +223,7 @@ var automation_edit_words_default = {
     remember_failed: "Could not remember the folded section: {reason}"
   },
   failed: {
-    explain: "This automation stopped. Check it, then turn it back on.",
+    explain: "This automation hit a problem and has not restarted by itself. You can restart it now.",
     restart: "Restart",
     restart_hint: "Turn it back on and schedule its next run.",
     restarted: "Back on. Next run: {when}.",
@@ -4013,7 +4013,7 @@ function automationFailedNote(s) {
   if (s.status !== "failed")
     return null;
   const reason = typeof s.failed_reason === "string" && s.failed_reason.trim() ? s.failed_reason : null;
-  const explain = !reason && Array.isArray(s.capabilities) && s.capabilities.includes("resume") ? AUTOMATION_EDIT_WORDS.failed.explain : null;
+  const explain = automationControls(s, [], false).resume.enabled ? AUTOMATION_EDIT_WORDS.failed.explain : null;
   return explain || reason ? { explain, reason } : null;
 }
 function automationPausedNote(s) {
@@ -4027,7 +4027,8 @@ function automationNotice(s, editSections) {
     const note = automationFailedNote(s);
     if (!note)
       return null;
-    return { fact: "failed", tone: "error", icon: "error", text: note.reason ?? note.explain, served: note.reason !== null, action: resume(F.restart, F.restart_hint, "refresh") };
+    const text2 = note.explain ?? note.reason;
+    return { fact: "failed", tone: "error", icon: "error", text: text2, served: note.explain === null, reason: note.explain !== null ? note.reason : null, action: resume(F.restart, F.restart_hint, "refresh") };
   }
   if (s.status === "paused") {
     const why = automationPausedNote(s);
@@ -4049,11 +4050,14 @@ function automationNotice(s, editSections) {
   return null;
 }
 function AutomationNoticeLine(props) {
-  const n = props.notice;
   const st = props.state ?? {};
-  const a = props.onAction ? n.action : null;
+  const a = props.onAction ? props.notice.action : null;
+  const bare = props.notice.fact === "failed" && !a && !props.notice.served;
+  if (bare && !props.notice.reason)
+    return null;
+  const n = bare ? { ...props.notice, text: props.notice.reason, served: true, reason: null } : props.notice;
   const toneClass = n.tone === "error" ? "af-auto__failed" : n.tone === "warning" ? "af-auto__note af-auto__note--warning" : "af-auto__note";
-  return _jsxs20("div", { className: `${toneClass} af-auto__notice-line`, role: "note", "data-fact": n.fact, children: [_jsx21(Icon, { name: n.icon, size: 14, className: "af-auto__btn-icon" }), _jsxs20("span", { className: "af-auto__notice-words", children: [_jsx21("span", { "data-fact": n.fact === "failed" && n.served ? "failed_reason" : void 0, children: n.text }), st.error ? _jsx21("span", { className: "af-auto__notice-error", role: "alert", "data-fact": "notice_error", children: st.error }) : null] }), a ? _jsxs20("button", { type: "button", className: "af-auto__btn af-auto__btn--primary af-auto__notice-btn", "data-action": a.kind === "edit" ? "notice-edit" : `notice-${a.command === CONTROL_COMMANDS.unarchive ? "unarchive" : n.fact === "failed" ? "restart" : "resume"}`, disabled: props.disabled || st.busy === true, "aria-busy": st.busy === true || void 0, title: a.hint, "aria-description": a.hint, onClick: () => props.onAction?.(a), children: [_jsx21(Icon, { name: st.busy ? "loader" : a.icon, size: 14, className: "af-auto__btn-icon" }), _jsx21("span", { children: a.label })] }) : null] });
+  return _jsxs20("div", { className: `${toneClass} af-auto__notice-line`, role: "note", "data-fact": n.fact, children: [_jsx21(Icon, { name: n.icon, size: 14, className: "af-auto__btn-icon" }), _jsxs20("span", { className: "af-auto__notice-words", children: [_jsx21("span", { "data-fact": n.fact === "failed" && n.served ? "failed_reason" : void 0, children: n.text }), n.reason ? _jsx21("span", { "data-fact": "failed_reason", children: n.reason }) : null, st.error ? _jsx21("span", { className: "af-auto__notice-error", role: "alert", "data-fact": "notice_error", children: st.error }) : null] }), a ? _jsxs20("button", { type: "button", className: "af-auto__btn af-auto__btn--primary af-auto__notice-btn", "data-action": a.kind === "edit" ? "notice-edit" : `notice-${a.command === CONTROL_COMMANDS.unarchive ? "unarchive" : n.fact === "failed" ? "restart" : "resume"}`, disabled: props.disabled || st.busy === true, "aria-busy": st.busy === true || void 0, title: a.hint, "aria-description": a.hint, onClick: () => props.onAction?.(a), children: [_jsx21(Icon, { name: st.busy ? "loader" : a.icon, size: 14, className: "af-auto__btn-icon" }), _jsx21("span", { children: a.label })] }) : null] });
 }
 function useAutomationNoticeAction(summary, ids, onCommand, openEdit, nowMs) {
   const [st, setSt] = useState9(null);

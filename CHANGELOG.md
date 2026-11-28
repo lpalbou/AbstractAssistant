@@ -19,8 +19,11 @@ changed for users and contributors; design history lives in `docs/adr/` and `doc
   under **Failed · N**, between the list and Paused, open by default. Fold it to hide them. Whether
   Failed, Paused and Archived are open is remembered the next time you open the app.
 - **Turn a stopped automation back on.** A failed automation can be edited, archived, and turned back
-  on with its **Active** switch. Its view says that it stopped and, when the gateway says why, the
-  reason. A paused automation shows the gateway's reason for the pause too. When its workflow is no
+  on with its **Active** switch or its **Restart** button. Its view says "This automation hit a problem
+  and has not restarted by itself. You can restart it now." and, on its own line, what the gateway says
+  happened ("It stopped on 7 Nov while starting run #38."), with **Restart** beside them; it says "Back
+  on. Next run: …" once the gateway has it running again. One that cannot be restarted shows only the
+  gateway's sentence, without the button. A paused automation shows the gateway's reason for the pause too. When its workflow is no
   longer installed, Edit marks it "(not installed)" and asks you to choose another one before saving.
 - **See what a running automation is doing.** The run in progress shows one line under its
   "Running" badge: how long it has been running, what it is doing ("Search the web for AI news"),

@@ -5,7 +5,7 @@
     "dist/tool_call_words.js": "bcbba8c319d38365e6a50b2af490cf8e35c218cc05b646e33b1c70dbdd2992fa",
     "dist/tool_call_words_view.js": "8d07dbfe6855fd3b15b7112191ff769e12344e9f023eb5edf9c602a44be07996",
     "dist/automations/prepare_target.js": "8728f781323e2880d14262165f2008dfcd5dc56578c9bcadc82071cebd06abbf",
-    "dist/automations/automation_edit_words.json": "f8b9995705a890d7b01bcddb89d46cdbf1f1114f967379fc801f5db90f2085ba",
+    "dist/automations/automation_edit_words.json": "e32f6e18a18b0ed49dbb133d975294270e38a54467a776d220c2c76f4f493158",
     "dist/automations/automation_words.js": "9cba2cbd2c096a016ed4acc81640bdf87f9015d5ba561582f3242c46998f1513",
     "dist/automations/automation_live.js": "9f87517c43758cc7d506f61b84e5cfe53bec31b7f44f4d08d842a763573efa66",
     "dist/automations/automation_live_line.js": "c2cc8d3bfb903940cce93f1867d0d94ff090c93149d066f4f7801bad824abeea",
@@ -45,7 +45,7 @@
     "dist/automations/email_fields.js": "d8ceca98f77bd1f813f02c4a3e27cab3edfc9611c32e5c7a53b3b6033b2483bd",
     "dist/automations/schedule_when.js": "cf19ed8d867a5bea2c3b9e3978d08fc1dc55f1c48df6ce7b8cd61cda32ad7e63",
     "dist/automations/AutomationEditForm.js": "f4b11c4a99e89289315956851bed0c5780136cbe313a0f3c67d372a0ffd6413f",
-    "dist/automations/AutomationPanel.js": "35d457413ae5e2a1eebc290a0ca7ee3e7bc4d50fbdc66b37fe830fe39eb081e1",
+    "dist/automations/AutomationPanel.js": "4b39b7af80cfd7507f7ae2a3b9d9c43390d3c44c33ecb48a48f55232619e4197",
     "dist/session_cards.d.ts": "279ee6f875cde6bbdad757e54b8822090a2cde7cd32aacddb5154693389d29c0",
     "dist/session_card.d.ts": "65f1eb4c7a1ada3b87687c74f48db01ff623944cff8f1a306778cfd519767039",
     "dist/session_activity.d.ts": "1ce230acc5e2cd51e12754beeef91ee2b4d9b1016b292ed02479d792a33b69f9",
@@ -60,11 +60,11 @@
     "dist/session_reads_remote.js": "4add9cbecba6970b62c0a7595318b46cf147ff3e3a2086c54f34b1fa6ed235ba",
     "dist/session_reads.js": "c05c38663f578a7f13185b05b5a1df54cc3fee1bf0bb3660c568c42a7cf6cd4c",
     "dist/session_cards.js": "8f5a10250512619f3ccb3887d12a4444cbeeb97af8f523463659d2233a94bea9",
-    "src/theme.css": "b0fbfa9ca10914eeca806aa96494eb51fb51361318d95c4728c0ef2dde2f163e"
+    "src/theme.css": "ffd926514a45edc0b9c9b72cf0a00dd4a8c07b0e5addbacff5c5db3f0d550dfd"
   },
   "artifacts": {
     "session_cards.js": "5e2685b23a28e22b0326e8f4a5244da3e9e144a73080ea359c5b5d671ef5c367",
-    "automation_panel.js": "6e80fffbee68b97916c2bd376dbda80458d56305f0f07cf8eec9fd60059b78ce",
+    "automation_panel.js": "fa5ef5d628569f25bca27af3b85df3eb840dc2de66918f6c8d38661ae3f2ad9f",
     "automation_panel.d.ts": "b2cf19b70e6fdaaab7593e4718ff542a112830ff7188f082a7c211d81d4bf5dc",
     "session_cards.d.ts": "279ee6f875cde6bbdad757e54b8822090a2cde7cd32aacddb5154693389d29c0",
     "session_card.d.ts": "65f1eb4c7a1ada3b87687c74f48db01ff623944cff8f1a306778cfd519767039",

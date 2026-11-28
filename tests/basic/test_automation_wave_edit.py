@@ -188,15 +188,16 @@ def test_a_failed_automation_can_be_edited_resumed_and_archived_when_listed() ->
 @pytest.mark.basic
 def test_the_view_of_a_failed_automation_says_why_and_turns_it_back_on(palette, stub) -> None:
     window, _ = palette
-    reason = "It stopped because its workflow (basic-agent@0.0.9) is no longer installed: choose an installed one in Edit, then turn it back on."
+    reason = "It stopped on 7 Nov while starting run #38."
     stub.summaries = [_failed(failed_reason=reason)]
     window._poll_automations()
     window._open_automation(NEWS)
     view = window.automation_view
     assert view.failed_label.isVisibleTo(view)
-    # The served sentence alone: it already says what to do ("turn it back on" is not said twice).
-    assert view.failed_label.text() == reason, "the served sentence, as served, and nothing in front of it"
-    # Without a served reason the words file's line stands in.
+    # Two lines: the words file's explanation (it has not restarted by itself), then the served fact as served.
+    assert EDIT_WORDS["failed"]["explain"] == "This automation hit a problem and has not restarted by itself. You can restart it now."
+    assert view.failed_label.text() == f"{EDIT_WORDS['failed']['explain']}\n{reason}", "the explanation, then the served sentence on its own line"
+    # Without a served reason the explanation alone.
     stub.summaries = [_failed()]
     window._poll_automations()
     window._open_automation(NEWS)
@@ -210,6 +211,59 @@ def test_the_view_of_a_failed_automation_says_why_and_turns_it_back_on(palette, 
     sent = stub.calls("POST", f"{AUTOMATIONS_PATH}/{NEWS}/commands")[-1]["body"]
     assert sent["type"] == "automation.resume"
     assert stub.summary(NEWS)["status"] == "active"
+
+
+@pytest.mark.basic
+def test_a_stopped_automation_has_restart_beside_its_sentence(palette, stub) -> None:
+    """The kit's notice in the tray: the explanation and Restart together, `automation.resume`
+    once, disabled while in flight, then "Back on. Next run: …" when the gateway has it again."""
+    window, _ = palette
+    F = EDIT_WORDS["failed"]
+    reason = "It stopped on 7 Nov while starting run #38."
+    stub.summaries = [_failed(failed_reason=reason)]
+    window._poll_automations()
+    window._open_automation(NEWS)
+    view = window.automation_view
+    button = view.restart_button
+    assert button.isVisibleTo(view) and button.isEnabled() and button.objectName() == "autoPrimary"
+    assert button.text() == F["restart"] and button.toolTip() == F["restart_hint"]
+    assert view.failed_label.text() == f"{F['explain']}\n{reason}"
+    real_command = window._automations.command
+    held = test_automations._held_commands(window)
+    button.click()
+    button.click()
+    assert [(a, c) for a, c, _ in held] == [(NEWS, "resume")], "one command, however often it is pressed"
+    assert view.pending == "resume" and not button.isEnabled(), "disabled while the command is in flight"
+    window._automations.command = real_command
+    real_command(NEWS, "resume", held[0][2])
+    sent = stub.calls("POST", f"{AUTOMATIONS_PATH}/{NEWS}/commands")
+    assert [c["body"]["type"] for c in sent] == ["automation.resume"]
+    assert view.summary.get("status") == "active" and view.pending is None
+    assert not view.failed_row.isVisibleTo(view) and not button.isVisibleTo(view), "the view refreshed: it is back on"
+    assert view.notice_label.text() == rules.restarted_notice(view.summary)
+    assert view.notice_label.text().startswith(F["restarted"].split("{when}")[0])
+
+
+@pytest.mark.basic
+def test_the_sentence_and_restart_go_together_in_the_tray(palette, stub) -> None:
+    window, _ = palette
+    F = EDIT_WORDS["failed"]
+    reason = "It stopped on 7 Nov."
+    view = None
+    for summary, restartable in (
+        (_failed(failed_reason=reason), True),
+        (_failed(), True),
+        (_failed(failed_reason=reason, capabilities=["archive", "discuss"]), False),
+        (_failed(failed_reason=reason, legacy=True), False),
+    ):
+        stub.summaries = [summary]
+        window._poll_automations()
+        window._open_automation(NEWS)
+        view = window.automation_view
+        said = F["explain"] in view.failed_label.text()
+        assert said == view.restart_button.isVisibleTo(view) == restartable, (summary.get("capabilities"), summary.get("legacy"))
+        if not restartable:
+            assert view.failed_label.text() == reason, "without Restart the gateway's sentence alone"
 
 
 def _flow_definition() -> Dict[str, Any]:
@@ -713,6 +767,7 @@ def test_l1_the_turn_back_on_sentence_only_when_resume_is_listed(palette, stub) 
     window._poll_automations()
     window._open_automation(NEWS)
     view = window.automation_view
+    # Not restartable: the served reason alone (no explanation promising a restart nobody can do).
     assert view.failed_label.text() == reason and not view.active_switch.is_actionable()
     stub.summaries = [_failed(capabilities=["archive", "discuss"])]
     window._poll_automations()

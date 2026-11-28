@@ -1825,6 +1825,37 @@ def next_run_chip(summary: Mapping[str, Any], *, now: Optional[datetime] = None)
     return chip, (f"Next scheduled run: {served}" if served else "Next scheduled run")
 
 
+def next_run_label(summary: Mapping[str, Any], *, now: Optional[datetime] = None) -> str:
+    """The next run as the kit's ``nextRunLabel`` says it: the served ``next_run_local`` and how
+    far the served ``next_run_at`` is ("2026-11-29 08:00 Europe/Paris (in 3 h)"); otherwise why
+    there is none ("none while paused", "when something new arrives", "when someone presses Run
+    now", "none scheduled"). Nothing is computed from a clock but the distance."""
+    served = format_served_local(summary.get("next_run_local"), summary.get("time_zone"))
+    when = _parse_ts(summary.get("next_run_at"))
+    if served and when is not None:
+        delta = (when - (now or datetime.now(timezone.utc))).total_seconds()
+        return f"{served} ({'due now' if delta < 60 else 'in ' + relative_span(delta)})"
+    status = summary.get("status")
+    trigger = summary.get("trigger") if isinstance(summary.get("trigger"), Mapping) else {}
+    if status == "paused":
+        return "none while paused"
+    if status == "active" and trigger and is_event_trigger(trigger):
+        return "when something new arrives"
+    if status == "active" and trigger.get("source_id") == "manual":
+        return "when someone presses Run now"
+    return "none scheduled"
+
+
+def restarted_notice(summary: Mapping[str, Any], *, now: Optional[datetime] = None) -> str:
+    """What a stopped automation's Restart says once the gateway has taken it (the kit's
+    ``useAutomationNoticeAction``): "Back on. Next run: <next run>." when the refreshed summary is
+    active, "Back on." until then."""
+    words = EDIT_WORDS["failed"]
+    if summary.get("status") != "active":
+        return str(words["back_on"])
+    return str(words["restarted"]).replace("{when}", next_run_label(summary, now=now))
+
+
 def context_mode_text(summary: Mapping[str, Any]) -> str:
     """The overflow menu's context line."""
     if summary.get("context_mode") == "growing":

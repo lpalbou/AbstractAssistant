@@ -34,9 +34,10 @@ section and count, `failed_reason`, `flow_missing`, resume of a failed automatio
   (with Approve all) and a run waiting for an answer stay under the thread.
 - **A run in progress says what it is doing**: under its "Working…" message, how long it has been
   running, what it does now ("Search the web for AI news") and how many steps it has done.
-- **A failed automation says why and what to do**: the gateway's reason (or "This automation
-  stopped. Check it, then turn it back on." when it gives none), and its page has the **Active**
-  switch to turn it back on. Its header reads "Failed", not "Ended" (a completed automation still
+- **A failed automation says what happened**: "This automation hit a problem. It restarts by
+  itself; you can also restart it now.", then the gateway's own sentence about what happened ("It
+  stopped on 7 Nov while starting run #38.") on its own line (only the gateway's sentence when it
+  cannot be restarted), and its page has the **Active** switch to turn it back on. Its header reads "Failed", not "Ended" (a completed automation still
   reads "Ended"). Edit is offered when the gateway allows it. A refused save says the gateway's
   reason; "Changed elsewhere meanwhile" is only for an edit made elsewhere. A paused automation
   shows why it was paused when the gateway says.
