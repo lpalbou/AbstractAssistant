@@ -626,6 +626,30 @@ def _news_runs(stub, count: int = 6) -> None:
     stub.summary(NEWS)["attention"].update(unseen_count=0, items=[], waits=[], pending_waits=0)
 
 
+def _settled(view, *, past_ms: int = 200) -> None:
+    """The view as the person sees it: past its own re-placements (the opening and "Load older
+    runs" place again at 0 and 150 ms), then until no run moves or changes height any more. A card
+    settles its height over a few layout passes (its text is sized again one pass after its first
+    width), and how many depends on the platform's fonts: one `_settle()` is not enough."""
+    from PyQt5.QtCore import QPoint
+    from PyQt5.QtTest import QTest
+
+    QTest.qWait(past_ms)
+
+    def geometry():
+        viewport = view.scroll.viewport()
+        return [(p.index, p.mapTo(viewport, QPoint(0, 0)).y(), p.height()) for p in view.pairs], view.scroll.verticalScrollBar().value()
+
+    last = geometry()
+    for _ in range(40):
+        QTest.qWait(50)
+        now = geometry()
+        if now == last:
+            return
+        last = now
+    raise AssertionError(f"the runs never settled: {last}")
+
+
 @pytest.mark.basic
 def test_opening_puts_the_start_of_the_newest_run_at_the_top_once(palette, stub) -> None:
     from PyQt5.QtCore import QPoint
@@ -637,6 +661,7 @@ def test_opening_puts_the_start_of_the_newest_run_at_the_top_once(palette, stub)
     window._open_automation(NEWS)
     _settle()
     view = window.automation_view
+    _settled(view)
     bar = view.scroll.verticalScrollBar()
     newest = view.pairs[-1]
     top = newest.mapTo(view.scroll.widget(), QPoint(0, 0)).y()
@@ -667,13 +692,27 @@ def test_load_older_runs_keeps_what_the_person_is_looking_at(palette, stub) -> N
     _settle()
     bar = view.scroll.verticalScrollBar()
     bar.setValue(bar.maximum() // 2)
-    anchor = view.pairs[1]
-    seen = anchor.mapTo(view.scroll.viewport(), QPoint(0, 0)).y()
-    index = anchor.index
+    _settled(view)
+    viewport = view.scroll.viewport()
+
+    def places() -> Dict[int, int]:
+        return {p.index: p.mapTo(viewport, QPoint(0, 0)).y() for p in view.pairs}
+
+    # What the person is looking at: every run with a part in the view, the top one first (the
+    # product's anchor: the first run that reaches into the view), whichever it is on this platform.
+    before = places()
+    heights = {p.index: p.height() for p in view.pairs}
+    visible = [i for i, y in sorted(before.items(), key=lambda kv: kv[1]) if y < viewport.height() and y + heights[i] > 0]
+    assert visible, before
+    top = visible[0]
+    first_before = min(before)
     view.append_older(older, next_cursor=None)
-    _settle()
-    again = next(p for p in view.pairs if p.index == index)
-    assert again.mapTo(view.scroll.viewport(), QPoint(0, 0)).y() == seen
+    _settled(view)
+    after = places()
+    assert min(after) < first_before, "the older runs are above"
+    assert after[top] == before[top], ("the run at the top of the view stays in place", top, before, after)
+    for index in visible:
+        assert after[index] - after[top] == before[index] - before[top], ("every run in view keeps its place", index, before, after)
 
 
 # -------------------------------------------------------- C. the live line
