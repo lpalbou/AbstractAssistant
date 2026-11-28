@@ -36,6 +36,17 @@ const bundle = {
     ],
   },
 };
+/** What each automation state's header renders (the kit's AutomationHeaderCard): [action, role, name]. */
+const SWITCH = ["active", "switch", "Active"];
+const TAIL = [["edit", "button", "Edit"], ["details", "button", "Details"], ["archive", "button", "Archive…"]];
+const HEADER = {
+  active: { controls: [SWITCH, ["run_now", "button", "Run now"], ...TAIL], restart: false },
+  paused: { controls: [SWITCH, ["run_now", "button", "Run now"], ...TAIL], restart: false },
+  running: { controls: [SWITCH, ["stop_current", "button", "Stop current"], ...TAIL], restart: false },
+  // A stopped automation: no Run now (its notice carries Restart).
+  failed: { controls: [SWITCH, ...TAIL], restart: true },
+};
+
 const json = (body, status = 200) => ({ status, contentType: "application/json", body: JSON.stringify(body) });
 /** An automation summary as the gateway serves it (AbstractGateway 0.20: `section`, `last_activity_at`). */
 function automation(id, title, status, section, extra = {}) {
@@ -327,7 +338,7 @@ try {
       await page.locator(".aa-automation-page .pc-chat-thread").evaluate((e) => { e.scrollTop = 0; e.dispatchEvent(new Event("scroll")); });
       await page.waitForTimeout(250);
       if ((await page.locator(".aa-automation-page .pc-chat-jump").getAttribute("data-visible")) !== "true") failures.push(`${tag}: the jump buttons do not appear on scroll`);
-      await measureView(page, `${tag}-page`, errors);
+      await measureView(page, `${tag}-page`, errors, HEADER.active);
       if (shots) await page.screenshot({ path: join(shots, `${tag}-page.png`) });
       await page.locator('.af-auto-headcard [data-action="edit"]').click();
       await page.getByRole("heading", { name: "Edit" }).waitFor();
@@ -364,14 +375,14 @@ try {
       const pageSwitch = page.locator('.af-auto-headcard [data-action="active"]');
       if (!(await pageSwitch.count()) || (await pageSwitch.getAttribute("aria-checked")) !== "false" || (await pageSwitch.isDisabled()))
         failures.push(`${tag}: a failed automation's page has no Active switch (off, enabled)`);
-      await measureView(page, `${tag}-failed`, errors);
+      await measureView(page, `${tag}-failed`, errors, HEADER.failed);
       if (shots) await page.screenshot({ path: join(shots, `${tag}-failed.png`) });
       // A paused automation's header (the switch off, Run now there): the same one row.
       await openNav();
       await page.getByRole("button", { name: /Consolidate my notes/ }).first().click();
       await page.locator(".af-auto-headcard .af-auto__controls").waitFor();
       await page.waitForTimeout(150);
-      await measureView(page, `${tag}-paused`, errors);
+      await measureView(page, `${tag}-paused`, errors, HEADER.paused);
       if (shots) await page.screenshot({ path: join(shots, `${tag}-paused.png`) });
       await openNav();
       await page.getByRole("button", { name: /Broken digest/ }).first().click();
@@ -416,7 +427,7 @@ try {
         const later = await opened();
         if (later && later.scrollTop !== first.scrollTop) failures.push(`${tag}: the 3 s re-read scrolled the thread (${first.scrollTop} -> ${later.scrollTop})`);
       }
-      await measureView(page, `${tag}-running`, errors);
+      await measureView(page, `${tag}-running`, errors, HEADER.running);
       // A stored title longer than 120 characters opens unchanged, and nothing is to save.
       if (shots) await page.screenshot({ path: join(shots, `${tag}-running.png`) });
       await openNav();
@@ -463,7 +474,7 @@ try {
  * keeps its geometry and grows an invisible 44 px hit area (the kit's `::after` rule for chips)
  * counts that area only when a tap 21 px above, below, left and right of its centre lands on it.
  */
-async function measureView(page, tag, errors) {
+async function measureView(page, tag, errors, expected = null) {
   const m = await page.evaluate(() => {
     const vw = window.innerWidth;
     const coarse = matchMedia("(pointer: coarse)").matches;
@@ -479,6 +490,7 @@ async function measureView(page, tag, errors) {
       if (a.content === "none" || a.position !== "absolute") return null;
       const w = parseFloat(a.width);
       const h = parseFloat(a.height);
+      if (!Number.isFinite(w) || !Number.isFinite(h)) return null;
       const cx = r.left + r.width / 2;
       const cy = r.top + r.height / 2;
       const lands = [[cx, cy - 21], [cx, cy + 21], [cx - 21, cy], [cx + 21, cy]].every(([x, y]) => {
@@ -504,15 +516,36 @@ async function measureView(page, tag, errors) {
     // vertically) and the card never scrolls sideways (operator 2026-11-28: no second row).
     const row = document.querySelector(".af-auto-headcard .af-auto__controls");
     const kids = row ? [...row.children].filter(visible).map((c) => c.getBoundingClientRect()) : [];
-    const header = row
-      ? { oneRow: Math.max(...kids.map((k) => k.top)) < Math.min(...kids.map((k) => k.bottom)), count: kids.length, cardScrolls: row.closest(".af-auto-headcard").scrollWidth > row.closest(".af-auto-headcard").clientWidth }
+    const card = document.querySelector(".af-auto-headcard");
+    const name = (e) => (e.getAttribute("aria-label") || e.textContent || "").trim();
+    const header = card
+      ? {
+          oneRow: kids.length > 1 && Math.max(...kids.map((k) => k.top)) < Math.min(...kids.map((k) => k.bottom)),
+          controls: row ? [...row.children].filter(visible).map((c) => [c.getAttribute("data-action"), c.getAttribute("role") || c.tagName.toLowerCase(), name(c)]) : [],
+          restart: [...card.querySelectorAll('[data-fact="failed"] [data-action="notice-restart"]')].filter(visible).map(name),
+          chips: [...card.querySelectorAll(".af-auto__chips .af-chip")].filter(visible).map((c) => { const r = c.getBoundingClientRect(); return [r.width, r.height]; }),
+          cardScrolls: card.scrollWidth > card.clientWidth,
+        }
       : null;
     return { header, scrollWidth: document.documentElement.scrollWidth, clientWidth: document.documentElement.clientWidth,
-      offscreen: boxes.filter((b) => b.right > vw + 0.5 || b.left < -0.5), small: boxes.filter((b) => b.sized && (b.w < 44 || b.h < 44)) };
+      offscreen: boxes.filter((b) => b.right > vw + 0.5 || b.left < -0.5), small: boxes.filter((b) => b.sized && !(b.w >= 44 && b.h >= 44)) };
   });
   if (m.scrollWidth > m.clientWidth) failures.push(`${tag}: the page scrolls sideways (${m.scrollWidth} > ${m.clientWidth})`);
-  if (m.header && !m.header.oneRow) failures.push(`${tag}: the header's ${m.header.count} controls are not on one row`);
-  if (m.header?.cardScrolls) failures.push(`${tag}: the header card scrolls sideways`);
+  if (expected) {
+    // An automation's page: its header is there, with exactly the controls its state renders (by
+    // action, role and name), on ONE row; Restart in a stopped one's notice; at least one chip, each
+    // with a measured size. Absence fails: nothing to measure is not a pass.
+    const h = m.header;
+    if (!h) failures.push(`${tag}: no automation header card`);
+    else {
+      if (JSON.stringify(h.controls) !== JSON.stringify(expected.controls)) failures.push(`${tag}: the header's controls are ${JSON.stringify(h.controls)}, expected ${JSON.stringify(expected.controls)}`);
+      if (!h.oneRow) failures.push(`${tag}: the header's ${h.controls.length} controls are not on one row`);
+      if (JSON.stringify(h.restart) !== JSON.stringify(expected.restart ? ["Restart"] : [])) failures.push(`${tag}: the notice's Restart is ${JSON.stringify(h.restart)}, expected ${expected.restart ? "Restart" : "none"}`);
+      if (!h.chips.length) failures.push(`${tag}: the header shows no chip`);
+      for (const [w, hh] of h.chips) if (!(Number.isFinite(w) && Number.isFinite(hh) && w > 0 && hh > 0)) failures.push(`${tag}: a header chip has no measured size (${w}x${hh})`);
+      if (h.cardScrolls) failures.push(`${tag}: the header card scrolls sideways`);
+    }
+  }
   for (const b of m.offscreen) failures.push(`${tag}: "${b.t}" is off screen (${b.left}..${b.right})`);
   for (const b of m.small) failures.push(`${tag}: "${b.t}" is ${b.w}x${b.h}, under 44 px`);
   void errors;

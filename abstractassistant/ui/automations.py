@@ -2485,7 +2485,11 @@ class AutomationView(QFrame):
     def _on_restart(self) -> None:
         """The stopped automation's Restart (the kit's notice action): `automation.resume`, once;
         once the gateway has it running again the view says "Back on. Next run: …"."""
-        if self.pending is not None or not self.summary or not automation_controls(self.summary, busy=self.busy)["resume"][0]:
+        # Only a stopped (failed) automation the gateway lets restart: the condition that shows the
+        # button (a paused one is turned back on with its switch; an archived one never resumes).
+        if self.pending is not None or not self.summary or self.summary.get("status") != "failed":
+            return
+        if not automation_controls(self.summary, busy=self.busy)["resume"][0]:
             return
         self._restarting = True
         self._on_control("resume")

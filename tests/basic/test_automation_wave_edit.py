@@ -266,6 +266,48 @@ def test_the_sentence_and_restart_go_together_in_the_tray(palette, stub) -> None
             assert view.failed_label.text() == reason, "without Restart the gateway's sentence alone"
 
 
+@pytest.mark.basic
+def test_restart_sends_nothing_for_an_automation_that_is_not_stopped(palette, stub) -> None:
+    window, _ = palette
+    for summary in (
+        dict(_summary_fixture(NEWS), status="paused", section="paused", capabilities=["revise", "pause", "resume", "run_now", "archive", "discuss"]),
+        dict(_summary_fixture(NEWS), status="archived", section="archived", capabilities=["unarchive", "resume", "discuss"]),
+    ):
+        stub.summaries = [summary]
+        window._poll_automations()
+        window._open_automation(NEWS)
+        view = window.automation_view
+        held = test_automations._held_commands(window)
+        assert not view.restart_button.isVisibleTo(view)
+        view._on_restart()
+        assert held == [] and view.pending is None, summary["status"]
+        assert not stub.calls("POST", f"{AUTOMATIONS_PATH}/{NEWS}/commands")
+
+
+@pytest.mark.basic
+def test_a_refused_restart_shows_the_gateways_reason_never_back_on(palette, stub) -> None:
+    from abstractassistant.gateway.automations import AutomationApiError
+
+    window, _ = palette
+    F = EDIT_WORDS["failed"]
+    stub.summaries = [_failed(failed_reason="It stopped on 7 Nov.")]
+    window._poll_automations()
+    window._open_automation(NEWS)
+    view = window.automation_view
+    held = test_automations._held_commands(window)
+    view.restart_button.click()
+    assert [(a, c) for a, c, _ in held] == [(NEWS, "resume")]
+    held[0][2](False, AutomationApiError(status=409, reason_code="invalid_state", message="Automation is archived."))
+    assert view.pending is None and view.restart_button.isEnabled()
+    assert "archived" in view.error_label.text().lower()
+    back_on = (F["back_on"], F["restarted"].split("{when}")[0])
+    assert not view.notice_label.text().startswith(back_on), view.notice_label.text()
+    # The gateway's state then says it is still stopped: still no "Back on".
+    window._poll_automations()
+    assert view.summary.get("status") == "failed" and not view.notice_label.text().startswith(back_on)
+    assert view.restart_button.isVisibleTo(view)
+
+
 def _flow_definition() -> Dict[str, Any]:
     return {"target": {"bundle_ref": "basic-agent@0.0.9", "flow_id": "gone", "input_data": {"prompt": "AI news"}},
             "policy": {"tool_approval": "auto"}, "notify": {"channels": ["console"]}}
