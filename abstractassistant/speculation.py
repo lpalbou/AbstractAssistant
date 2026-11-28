@@ -44,7 +44,8 @@ def speculation_capability(payload: Any) -> Optional[dict]:
     }
 
 
-# The kit's sentences (speculation_select.tsx), word for word.
+# The kit's words (speculation_select.tsx), word for word.
+SPECULATION_OFF = "Off"
 SPECULATION_CHECKING = "Checking whether this model supports MTP…"
 SPECULATION_UNKNOWN = "MTP is offered when the gateway confirms this model supports it."
 SPECULATION_UNSUPPORTED = "This model does not support MTP."
@@ -77,7 +78,7 @@ def speculation_view(payload: Any, saved: Any = None, *, loading: bool = False) 
             caption += f" (depth {inherited['num_draft_tokens']})"
     choices = [(None, caption)]
     if supported:
-        choices.append((False, "Off"))
+        choices.append((False, SPECULATION_OFF))
         for depth in caps["supported_depths"]:
             choices.append((normalize_speculation({"mode": "native_mtp", "num_draft_tokens": depth}), f"Depth {depth}"))
     if loading:

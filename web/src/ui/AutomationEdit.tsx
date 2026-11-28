@@ -1,140 +1,213 @@
-import { AfSwitch, isApiError, reviseChanges, reviseFormFrom, type AutomationDefinition, type AutomationSummary } from "@abstractframework/ui-kit";
-import { useEffect, useState } from "react";
+import {
+  AfSwitch,
+  AutomationReviseForm,
+  automationControls,
+  isApiError,
+  reviseChanges,
+  type AutomationDefinition,
+  type AutomationModelPickerOptions,
+  type AutomationReviseFormProps,
+  type AutomationSummary,
+  type MyEmailStatus,
+  type ReviseDefinition,
+  type ReviseForm,
+  type ToolCatalogItem,
+} from "@abstractframework/ui-kit";
+import { useEffect, useMemo, useState } from "react";
 
-import { everyChoices, everyLabel, everyOf, titleAfterTask, tokensOf } from "../lib/automations";
+import { AUTOMATION_INTERFACE, titleAfterTask } from "../lib/automations";
 import { taskOf } from "./AutomationPage";
+import { workflowRequest } from "./NewAutomation";
 import { automationErrorText, type Automations } from "./useAutomations";
 
-type ReviseDefinition = Parameters<typeof reviseChanges>[2];
+/** What the Edit page reads before it shows the form (the form takes its starting values once). */
+type EditSources = {
+  summary: AutomationSummary;
+  /** null: it could not be read (the form then edits what the summary holds). */
+  definition: AutomationDefinition | null;
+  toolCatalog: ToolCatalogItem[] | undefined;
+  reasoningLadder: string[];
+  emailStatus: MyEmailStatus | null;
+};
 
 /**
- * Change an automation as the watch does: its title and its task (each field holds the current
- * text), whether it runs at all and how often, whether each run builds on the earlier ones and how
- * much of them it reads. A title that is the task follows the task while the title itself is not
- * edited. Save sends only what changed, with the revision it was read at (a change made elsewhere
- * meanwhile is refused); leaving with changes asks to save or discard them.
+ * Change an automation with the kit's Edit form (AbstractUIC `AutomationReviseForm`, inline): what
+ * it does (title, task, flow), its model, schedule, memory, tools and results. Around it, this
+ * app's own: the Active switch (pause, resume, and "turn it back on" for a failed one), and a title
+ * that is the task follows the task while the title itself is not edited. Save sends only what
+ * changed (`reviseChanges`), with the revision it was read at (a change made elsewhere meanwhile is
+ * refused), then the switch's command; leaving with changes asks the form's Discard question.
  */
 export function AutomationEdit(props: { automations: Automations; summary: AutomationSummary; onDone: () => void }) {
-  const { api, refresh } = props.automations;
-  const s = props.summary;
-  const [definition, setDefinition] = useState<AutomationDefinition | null>(null);
-  const [loadFailed, setLoadFailed] = useState(false);
-  const [title, setTitle] = useState("");
-  const [titleEdited, setTitleEdited] = useState(false);
-  const [task, setTask] = useState("");
-  const [active, setActive] = useState(s.status !== "paused");
-  const [every, setEvery] = useState(everyOf(s));
-  const [remembers, setRemembers] = useState(s.context_mode === "growing");
-  const [tokensText, setTokensText] = useState(s.growing_max_tokens ? String(s.growing_max_tokens) : "");
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
-  const [leaving, setLeaving] = useState(false);
+  const { api, catalog, models } = props.automations;
+  const id = props.summary.automation_id;
+  const [sources, setSources] = useState<EditSources | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    api.getAutomation(s.automation_id).then(
-      (d) => {
-        if (cancelled) return;
-        setDefinition(d.definition);
-        setTask(taskOf(d.definition));
-        setTitle(d.definition.title || s.title || "");
-      },
-      () => !cancelled && setLoadFailed(true),
-    );
+    void Promise.allSettled([api.getAutomation(id), catalog(), models.fetchReasoningLadder(), api.getMyEmail()]).then(([detail, tools, ladder, email]) => {
+      if (cancelled) return;
+      setSources({
+        summary: detail.status === "fulfilled" ? detail.value.summary : props.summary,
+        definition: detail.status === "fulfilled" ? detail.value.definition : null,
+        toolCatalog: tools.status === "fulfilled" ? tools.value : undefined,
+        reasoningLadder: ladder.status === "fulfilled" ? ladder.value : [],
+        emailStatus: email.status === "fulfilled" ? email.value : null,
+      });
+    });
     return () => {
       cancelled = true;
     };
-  }, [api, s.automation_id, s.title]);
+    // The page reads its automation once, when it opens (a refresh of the list does not reset the form).
+  }, [api, catalog, models, id]);
 
-  const tokens = tokensOf(tokensText);
-  const form = (() => {
-    const base = reviseFormFrom(s, definition as unknown as ReviseDefinition);
-    return { ...base, title: title.trim() || base.title, prompt: definition ? task.trim() || base.prompt : base.prompt, every: every || base.every,
-      context: remembers ? ("growing" as const) : ("independent" as const), growingMaxTokens: remembers && tokens ? tokens : base.growingMaxTokens };
-  })();
-  const revised = definition || !loadFailed ? reviseChanges(s, form, definition as unknown as ReviseDefinition) : null;
-  const errors = revised && "errors" in revised ? revised.errors : [];
-  const changes = revised && !("errors" in revised) ? revised : null;
-  const activeChanged = active !== (s.status !== "paused");
-  const tokensProblem = remembers && tokensText.trim() !== "" && tokens === null ? "Numbers only, more than 0." : "";
-  const changed = Boolean(changes) || activeChanged;
+  const workflowPickerOptions = useMemo(() => ({ interfaceId: AUTOMATION_INTERFACE, request: workflowRequest(props.automations.client) }), [props.automations.client]);
+  const modelPickerOptions = useMemo<AutomationModelPickerOptions | undefined>(
+    () =>
+      sources
+        ? { fetchProviders: models.fetchProviders, fetchModels: models.fetchModels, fetchModelCapabilities: models.fetchModelCapabilities, fetchGatewayDefault: models.fetchGatewayDefault, reasoningLadder: sources.reasoningLadder }
+        : undefined,
+    [models, sources],
+  );
+
+  if (!sources || !modelPickerOptions) {
+    return (
+      <div className="aa-form-page" data-page="automation-edit">
+        <div className="aa-form aa-edit">
+          <h1>Edit</h1>
+          <p className="aa-note" role="status">Loading…</p>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <AutomationEditView automations={props.automations} sources={sources} onDone={props.onDone}
+      workflowPickerOptions={workflowPickerOptions} modelPickerOptions={modelPickerOptions} />
+  );
+}
+
+/** The automation an edit starts from: its summary and its definition (null: it could not be read). */
+export type EditBase = { summary: AutomationSummary; definition: AutomationDefinition | null };
+
+/**
+ * The words for a refused save: "Changed elsewhere meanwhile" only for the gateway's
+ * `revision_conflict`; any other refusal (a resume with nothing left to run, a missing flow) in
+ * the kit's words with the gateway's own message.
+ */
+export function editErrorText(error: unknown): string {
+  const inner = isApiError(error) ? error : (error as { error?: unknown } | null)?.error;
+  return isApiError(inner) && inner.code === "revision_conflict" ? "Changed elsewhere meanwhile. Open it again." : automationErrorText(error);
+}
+
+/**
+ * Saves an edit: the changes (`PATCH` with the revision it was read at), then the automation read
+ * again, then the Active switch's command. Returns the base to compare against from now on (the
+ * re-read one once the changes are saved) and the reason it stopped, if it did.
+ */
+export async function saveAutomationEdit(
+  api: Pick<Automations["api"], "reviseAutomation" | "getAutomation" | "sendAutomationCommand">,
+  base: EditBase,
+  changes: Exclude<ReturnType<typeof reviseChanges>, { errors: string[] }>,
+  command: "automation.resume" | "automation.pause" | null,
+): Promise<{ base: EditBase; error: string | null }> {
+  const id = base.summary.automation_id;
+  let current = base;
+  try {
+    if (changes) {
+      await api.reviseAutomation(id, { changes, expected_revision: base.definition?.revision ?? base.summary.revision ?? undefined });
+      const fresh = await api.getAutomation(id);
+      current = { summary: fresh.summary, definition: fresh.definition };
+    }
+    if (command) await api.sendAutomationCommand(id, { type: command });
+    return { base: current, error: null };
+  } catch (e) {
+    return { base: current, error: editErrorText(e) };
+  }
+}
+
+/** The Edit page once its automation is read: the Active switch, then the kit's form. */
+export function AutomationEditView(props: {
+  automations: Pick<Automations, "api" | "refresh">;
+  sources: EditSources;
+  onDone: () => void;
+  workflowPickerOptions: AutomationReviseFormProps["workflowPickerOptions"];
+  modelPickerOptions: AutomationModelPickerOptions;
+}) {
+  const { api, refresh } = props.automations;
+  // What Save compares against and the revision it sends: the automation as read, and as read
+  // again after a saved edit (so a retry of the switch alone never resends an old revision).
+  const [base, setBase] = useState<EditBase>({ summary: props.sources.summary, definition: props.sources.definition });
+  const { summary: s, definition } = base;
+  const def = definition as unknown as ReviseDefinition | null;
+  const initialTask = taskOf(props.sources.definition);
+  const [title, setTitle] = useState(s.title || "");
+  const [titleEdited, setTitleEdited] = useState(false);
+  const [task, setTask] = useState(initialTask);
+  // On: it runs on its schedule. A failed automation is off; turning it on sends resume.
+  const wasActive = s.status === "active";
+  const [active, setActive] = useState(wasActive);
+  const activeControl = automationControls(s).active;
+  const [saving, setSaving] = useState(false);
+  const [errors, setErrors] = useState<string[]>([]);
 
   const changeTask = (next: string) => {
     setTask(next);
-    if (!titleEdited && definition) {
-      const followed = titleAfterTask(next.trim(), definition.title, taskOf(definition));
+    if (!titleEdited && props.sources.definition) {
+      const followed = titleAfterTask(next.trim(), props.sources.definition.title ?? props.sources.summary.title, initialTask);
       if (followed !== null) setTitle(followed);
     }
   };
 
-  const save = async () => {
-    setSaving(true);
-    setError("");
-    try {
-      if (changes) await api.reviseAutomation(s.automation_id, { changes, expected_revision: definition?.revision ?? s.revision ?? undefined });
-      if (activeChanged) await api.sendAutomationCommand(s.automation_id, { type: active ? "automation.resume" : "automation.pause" });
-      await refresh();
-      props.onDone();
-    } catch (e) {
-      const inner = isApiError(e) ? e : (e as { error?: unknown }).error;
-      setError(isApiError(inner) && inner.status === 409 ? "Changed elsewhere meanwhile. Open it again." : automationErrorText(e));
-    } finally {
-      setSaving(false);
-      setLeaving(false);
+  const save = async (form: ReviseForm) => {
+    const revised = reviseChanges(s, form, def);
+    if (revised && "errors" in revised) {
+      setErrors(revised.errors);
+      return;
     }
+    setSaving(true);
+    setErrors([]);
+    const result = await saveAutomationEdit(api, base, revised, active !== wasActive ? (active ? "automation.resume" : "automation.pause") : null);
+    setBase(result.base);
+    if (result.error) {
+      setErrors([result.error]);
+      setSaving(false);
+      return;
+    }
+    await refresh().catch(() => undefined);
+    setSaving(false);
+    props.onDone();
   };
-
-  const cancel = () => (changed ? setLeaving(true) : props.onDone());
-  const hasEvery = everyOf(s) !== "";
 
   return (
     <div className="aa-form-page" data-page="automation-edit">
-      <form className="aa-form" onSubmit={(e) => { e.preventDefault(); if (changed && !tokensProblem && !errors.length) void save(); }}>
+      <div className="aa-form aa-edit">
         <h1>Edit</h1>
-        {definition ? (
-          <>
-            <label className="aa-field"><span>Title</span>
-              <input value={title} onChange={(e) => { setTitle(e.target.value); setTitleEdited(true); }} />
-            </label>
-            <label className="aa-field"><span>Task</span>
-              <textarea rows={5} value={task} onChange={(e) => changeTask(e.target.value)} />
-            </label>
-          </>
-        ) : loadFailed ? <p className="aa-note aa-note--error" role="alert">Couldn't load this automation.</p> : <p className="aa-note" role="status">Loading…</p>}
-        <fieldset className="aa-fieldset"><legend>Runs</legend>
-          <AfSwitch variant="row" label="Active" checked={active} onChange={setActive} action="active" />
-          {hasEvery && (
-            <label className="aa-field"><span>How often</span>
-              <select value={every} disabled={!active} onChange={(e) => setEvery(e.target.value)}>
-                {everyChoices(everyOf(s)).map((e) => <option key={e} value={e}>{everyLabel(e)}</option>)}
-              </select>
-            </label>
-          )}
-        </fieldset>
-        <fieldset className="aa-fieldset"><legend>Memory</legend>
-          <AfSwitch variant="row" label="Builds on earlier runs" checked={remembers} onChange={setRemembers} action="remembers" />
-          {remembers && (
-            <label className="aa-field"><span>Reads up to (tokens of its earlier runs)</span>
-              <input inputMode="numeric" value={tokensText} placeholder="The gateway's default" onChange={(e) => setTokensText(e.target.value)} aria-invalid={Boolean(tokensProblem)} />
-              {tokensProblem ? <small className="aa-field__problem">{tokensProblem}</small> : null}
-            </label>
-          )}
-        </fieldset>
-        {errors.map((m) => <p key={m} className="aa-note aa-note--error" role="alert">{m}</p>)}
-        {error ? <p className="aa-note aa-note--error" role="alert">{error}</p> : null}
-        {leaving ? (
-          <div className="aa-form__actions" role="group" aria-label="Save your changes?">
-            <span>Save your changes?</span>
-            <button type="button" className="aa-button" onClick={props.onDone}>Discard</button>
-            <button type="submit" className="aa-button aa-button--primary" disabled={saving || Boolean(tokensProblem) || errors.length > 0}>{saving ? "Saving…" : "Save"}</button>
-          </div>
-        ) : (
-          <div className="aa-form__actions">
-            <button type="button" className="aa-button" onClick={cancel}>Cancel</button>
-            <button type="submit" className="aa-button aa-button--primary" disabled={!changed || saving || Boolean(tokensProblem) || errors.length > 0}>{saving ? "Saving…" : "Save"}</button>
-          </div>
-        )}
-      </form>
+        {!definition ? <p className="aa-note aa-note--error" role="alert">Couldn't load this automation.</p> : null}
+        <div className="aa-edit__active">
+          <AfSwitch variant="row" label="Active" checked={active} onChange={setActive} action="active" busy={saving}
+            unavailableReason={activeControl.enabled ? null : activeControl.reason ?? null} />
+        </div>
+        <AutomationReviseForm
+          presentation="inline"
+          heading={null}
+          summary={s}
+          definition={def}
+          busy={saving}
+          errors={errors}
+          onSubmit={(form) => void save(form)}
+          onCancel={props.onDone}
+          previewSchedule={api.previewSchedule}
+          workflowPickerOptions={props.workflowPickerOptions}
+          modelPickerOptions={props.modelPickerOptions}
+          toolCatalog={props.sources.toolCatalog}
+          emailStatus={props.sources.emailStatus}
+          title={title}
+          onTitleChange={(v) => { setTitle(v); setTitleEdited(true); }}
+          task={task}
+          onTaskChange={changeTask}
+          hostChanged={active !== wasActive}
+        />
+      </div>
     </div>
   );
 }

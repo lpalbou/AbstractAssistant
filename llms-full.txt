@@ -252,9 +252,8 @@ Linux and Windows may work but are not packaged to the same standard.
 Start a local gateway for development:
 
 ```bash
-export ABSTRACTGATEWAY_FLOWS_DIR="$PWD/abstractgateway/flows/bundles"
 export ABSTRACTGATEWAY_AUTH_TOKEN="your-shared-token"
-abstractgateway serve --host 127.0.0.1 --port 8080
+abstractgateway serve --host 127.0.0.1 --port 8080 --flows-dir "$PWD/abstractgateway/flows/bundles"
 ```
 
 Launch the tray assistant:
@@ -440,9 +439,8 @@ assistant --help
 Gateway startup for local development:
 
 ```bash
-export ABSTRACTGATEWAY_FLOWS_DIR="$PWD/abstractgateway/flows/bundles"
 export ABSTRACTGATEWAY_AUTH_TOKEN="your-shared-token"
-abstractgateway serve --host 127.0.0.1 --port 8080
+abstractgateway serve --host 127.0.0.1 --port 8080 --flows-dir "$PWD/abstractgateway/flows/bundles"
 ```
 
 ## macOS app build (optional)
@@ -547,9 +545,8 @@ See [Appearance settings](settings.md#appearance--window).
 For local development, load the workflow bundles and set a shared token:
 
 ```bash
-export ABSTRACTGATEWAY_FLOWS_DIR="$PWD/abstractgateway/flows/bundles"
 export ABSTRACTGATEWAY_AUTH_TOKEN="your-shared-token"
-abstractgateway serve --host 127.0.0.1 --port 8080
+abstractgateway serve --host 127.0.0.1 --port 8080 --flows-dir "$PWD/abstractgateway/flows/bundles"
 ```
 
 If no assistant workflow is available on the gateway, the assistant says so and blocks sending
@@ -5529,10 +5526,11 @@ listed in the repository’s [Changelog](../../CHANGELOG.md).
 - An entity's look is read only from its identity record. With a gateway older than 0.20, or while
   an entity is closed for maintenance, the watch draws no orb for it (an empty grey ring) and shows the
   gateway's sentence under the orb.
-- **Disconnect asks whether to keep your sign-in.** **Disconnect this iPhone** now offers "Keep my
-  sign-in", to reconnect later without signing in again, or "Sign out and forget"; your gateway
-  conversations and automations are kept either way. Keeping it works even when the gateway cannot
-  be reached.
+- **Sign out is a red button, as on the watch, and asks whether to keep your sign-in.** In
+  Settings, **Disconnect this iPhone** becomes a red **Sign out** button below the last card. It
+  offers "Keep my sign-in", to reconnect later without signing in again, or "Sign out and forget";
+  your gateway conversations and automations are kept either way. Keeping it works even when the
+  gateway cannot be reached.
 - **On the watch:** Home is the conversation screen (tap the orb to talk there; Sessions and
   Automations open on the same screen, and **Discuss something else** starts fresh), Notes can be
   captured to your AbstractNote notebook, and disconnecting offline keeps the sign-in. See the
@@ -7204,6 +7202,10 @@ iPhone app); the Python package's history is in
 [../../CHANGELOG.md](../../CHANGELOG.md).
 
 ## [Unreleased]
+
+### Changed
+
+- Settings shows the build number next to the version on the **About** row, for example `0.17.0 (41)`, so you can tell two installs of the same version apart without opening About.
 
 ### Fixed
 

@@ -96,7 +96,6 @@ def gateway(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     data = tmp_path / "data"
     for key, value in {
         "ABSTRACTGATEWAY_DATA_DIR": str(data),
-        "ABSTRACTGATEWAY_FLOWS_DIR": str(shared),
         "ABSTRACTGATEWAY_WORKFLOW_SOURCE": "bundle",
         "ABSTRACTGATEWAY_AUTH_TOKEN": "admin-token",
         "ABSTRACTGATEWAY_USERS_FILE": str(tmp_path / "users.json"),
@@ -106,6 +105,11 @@ def gateway(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         "ABSTRACTGATEWAY_POLL_S": "0.05",
     }.items():
         monkeypatch.setenv(key, value)
+    # The gateway's workflow folder is a parameter (`serve --flows-dir`), not an environment variable;
+    # in process it is `workflow_folder.chosen`.
+    from abstractgateway import workflow_folder
+
+    monkeypatch.setattr(workflow_folder, "chosen", shared.resolve())
     from abstractgateway.service import reset_gateway_boot_state
     from abstractgateway.users import GatewayUserRegistry
 

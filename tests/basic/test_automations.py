@@ -155,6 +155,12 @@ class StubGateway:
         self.created: Dict[str, Dict[str, Any]] = {}
         # `POST /automations/schedule-preview` (R16.1): None = serve; (status, body) = refuse.
         self.preview_refusal: Optional[Any] = None
+        # Automations wave 2026-11-27: the definition `GET /automations/{id}` serves (by id; absent =
+        # the title only), the live fold it adds to `summary.current_occurrence.live` (spec C, served
+        # on the detail route only) and the list's `failed_automations_count` (spec A; None = absent).
+        self.definitions: Dict[str, Dict[str, Any]] = {}
+        self.live: Dict[str, Dict[str, Any]] = {}
+        self.failed_count: Optional[int] = None
         self.run_rows: List[Dict[str, Any]] = [
             {"run_id": "chat-run-1", "session_id": "sess_chat", "status": "completed", "created_at": "2026-09-27T06:00:00Z", "updated_at": "2026-09-27T06:00:10Z", "session_kind": "chat"},
             # An id that LOOKS like an automation is still a chat: kind rules, never prefixes.
@@ -221,7 +227,10 @@ class StubGateway:
             if method == "GET":
                 wanted = [v for v in ",".join(query.get("status") or []).split(",") if v]
                 items = [s for s in self.summaries if not wanted or s["status"] in wanted]
-                return 200, {"items": copy.deepcopy(items), "next_cursor": None}
+                page = {"items": copy.deepcopy(items), "next_cursor": None}
+                if self.failed_count is not None:
+                    page["failed_automations_count"] = self.failed_count
+                return 200, page
             if method == "POST":
                 return self._create(body)
         prefix = AUTOMATIONS_PATH + "/"
@@ -233,7 +242,11 @@ class StubGateway:
         if summary is None:
             return self._error("automation_not_found")
         if tail == "" and method == "GET":
-            return 200, {"definition": {"title": summary["title"]}, "active_revision": summary["revision"], "summary": summary}
+            served = copy.deepcopy(summary)
+            if isinstance(served.get("current_occurrence"), dict) and aid in self.live:
+                served["current_occurrence"]["live"] = copy.deepcopy(self.live[aid])
+            definition = copy.deepcopy(self.definitions.get(aid) or {"title": summary["title"]})
+            return 200, {"definition": definition, "active_revision": summary["revision"], "summary": served}
         if tail == "" and method == "PATCH":
             return self._revise(summary, body)
         if tail == "commands" and method == "POST":
@@ -760,6 +773,12 @@ def palette(stub, tmp_path, monkeypatch):
 
         def set_switcher_tab(self, tab: str) -> None:
             self._tab = tab
+
+        def switcher_folds(self):
+            return dict(getattr(self, "_folds", {"failed": True, "paused": False, "archived": False}))
+
+        def set_switcher_fold(self, kind: str, open_: bool) -> None:
+            self._folds = {**self.switcher_folds(), kind: bool(open_)}
 
         def open_gateway_session(self, session_id, *, run_id):
             self.opened.append({"session_id": session_id, "run_id": run_id})

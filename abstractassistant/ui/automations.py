@@ -89,6 +89,7 @@ from ..core.automations import (
     context_mode_text,
     continued_line,
     next_run_chip,
+    restarted_notice,
     occurrence_system_line,
     schedule_chip,
     split_trigger_envelope,
@@ -99,6 +100,14 @@ from ..core.automations import (
     target_tool_names,
     tool_approval_line,
     tool_mode_changes,
+    EDIT_WORDS,
+    SCHEDULE_VERSION,
+    UNCHANGED,
+    is_event_trigger,
+    automation_model_from,
+    retarget_input,
+    schedule_kind_of,
+    with_target_tools,
 )
 from ..core.tool_call_words import describe_tool_call
 from ..gateway.automations import AutomationApiError, AutomationsClient
@@ -114,18 +123,7 @@ def _target_tools(target: Mapping[str, Any]) -> Optional[List[str]]:
     return target_tool_names(target)
 
 
-def _with_target_tools(target: Mapping[str, Any], tools: Optional[List[str]]) -> Dict[str, Any]:
-    result = copy.deepcopy(dict(target))
-    data = result.setdefault("input_data", {})
-    if tools is None:
-        data.pop("tools", None)
-        runtime = data.get("_runtime")
-        if isinstance(runtime, dict):
-            runtime.pop("allowed_tools", None)
-    else:
-        data["tools"] = list(tools)
-        data.setdefault("_runtime", {})["allowed_tools"] = list(tools)
-    return result
+_with_target_tools = with_target_tools
 
 
 class AutomationToolsButton(QPushButton):
@@ -349,6 +347,9 @@ class AutomationWorkflowCombo(QComboBox):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self._initial: Dict[str, Any] = {}
+        # The gateway says the pinned flow is not installed (`flow_missing`, spec D): the row the
+        # form opened with reads "(not installed)" and Save needs another choice.
+        self.missing = False
 
     def set_workflows(self, rows: Sequence[Mapping[str, Any]], target: Mapping[str, Any]) -> None:
         self.blockSignals(True)
@@ -368,6 +369,8 @@ class AutomationWorkflowCombo(QComboBox):
             if selected < 0:
                 self.addItem(workflow_label(current), current)
                 selected = self.count() - 1
+        if self.missing:
+            self.setItemText(selected, f"{self.itemText(selected)} {EDIT_WORDS['edit']['flow_not_installed_suffix']}")
         self.setCurrentIndex(selected)
         self.setEnabled(bool(rows) or self.count() > 1)
         self.setAccessibleName("Automation workflow")
@@ -402,14 +405,457 @@ def workflow_label(target: Mapping[str, Any]) -> str:
     return f"{bundle} {version}" if sep and bundle else ref
 
 
-def _retarget_input(data: Mapping[str, Any]) -> Dict[str, Any]:
-    keys = ("prompt", "tools", "provider", "model", "temperature", "seed", "max_iterations", "max_in_tokens", "system", "_limits")
-    out = {key: copy.deepcopy(data[key]) for key in keys if key in data}
-    runtime = data.get("_runtime") or {}
-    allowed = ("allowed_tools", "provider", "model", "thinking", "speculation", "stream")
-    if isinstance(runtime, Mapping):
-        out["_runtime"] = {key: copy.deepcopy(runtime[key]) for key in allowed if key in runtime}
-    return out
+#: The kit's ``retargetAutomationInput`` (`core/automations.retarget_input`; no empty ``_runtime``).
+_retarget_input = retarget_input
+
+
+# (work, done(ok, value)) — a blocking catalog read run OFF the GUI thread by the host (`AutomationsHub.run`
+# behind the open-automation guard).
+CatalogRunner = Callable[[Callable[[], Any], Callable[[bool, Any], None]], None]
+
+
+def _speculation_words(value: Any) -> str:
+    from ..speculation import SPECULATION_OFF, normalize_speculation
+    from .settings.route_editor import MTP_DEPTH_LABEL
+
+    try:
+        spec = normalize_speculation(value)
+    except ValueError:
+        return ""
+    if spec is False:
+        return f"{MTP_DEPTH_LABEL}: {SPECULATION_OFF}"
+    return f"{MTP_DEPTH_LABEL}: {spec['num_draft_tokens']}" if isinstance(spec, dict) else ""
+
+
+def automation_model_words(value: Mapping[str, Any]) -> str:
+    """The Model row of an automation's details (the kit's ``automationModelWords``, in the Settings
+    picker's words): "lmstudio / qwen3 · Reasoning: High · MTP depth: 3", or the words file's
+    default label when nothing is chosen."""
+    from .settings.route_editor import REASONING_LABEL, _REASONING_LABELS
+
+    provider, model = str(value.get("provider") or ""), str(value.get("model") or "")
+    parts = [f"{provider} / {model}" if provider and model else str(EDIT_WORDS["edit"]["model_default"])]
+    reasoning = str(value.get("reasoning") or "")
+    if reasoning:
+        parts.append(f"{REASONING_LABEL}: {_REASONING_LABELS.get(reasoning, reasoning)}")
+    spec = _speculation_words(value.get("speculation")) if "speculation" in value else ""
+    if spec:
+        parts.append(spec)
+    return " · ".join(parts)
+
+
+class _CatalogPickerCombo(QComboBox):
+    """A list of the Model field that knows when its popup is open: a catalog answer never
+    rebuilds the list under the person's pointer (it is applied once the popup closes)."""
+
+    popup_closed = pyqtSignal()
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("autoInput")
+        self.popup_open = False
+
+    def showPopup(self) -> None:  # noqa: N802 - Qt override
+        self.popup_open = True
+        super().showPopup()
+
+    def hidePopup(self) -> None:  # noqa: N802 - Qt override
+        super().hidePopup()
+        self.popup_open = False
+        self.popup_closed.emit()
+
+
+class AutomationModelPicker(QWidget):
+    """The model an automation runs on, in the Edit sheet (spec: "fully editable"): Provider, Model,
+    then Reasoning and MTP depth that follow the SELECTED model, the same lists, labels and option
+    filters as Settings' picker (`model_options.py`, `speculation.py`) — but value-based: nothing is
+    saved until the sheet's Save, and every catalog read goes through ``runner`` (off the GUI thread).
+
+    The first choice is the words file's ``model_default`` naming what the gateway default resolves
+    to. A saved model the provider's NON-EMPTY served list lacks reads "(not listed)" with the words
+    file's warning (never when the list is empty or could not be read). ``chosen`` turns True only
+    when the person picks something: until then the sheet sends no model."""
+
+    changed = pyqtSignal()
+    ROUTE_KEY = "output.text"
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        from .settings.route_editor import MTP_DEPTH_LABEL, REASONING_LABEL, RouteOverrideEditor
+
+        self._placeholder_model = RouteOverrideEditor._PLACEHOLDER_MODEL
+        words = EDIT_WORDS["edit"]
+        self._words = words
+        self.source: Any = None  # the controller: provider_choices / model_choices / model_capabilities / …
+        self.runner: Optional[CatalogRunner] = None
+        self.chosen = False
+        self._saved: Dict[str, Any] = {"provider": "", "model": ""}
+        self._value: Dict[str, Any] = dict(self._saved)
+        self._gateway_default: Tuple[str, str] = ("", "")
+        self._levels: List[str] = []
+        self._card: Optional[Dict[str, Any]] = None
+        self._execution: Any = {}
+        self._caps_loading = False
+        self._models: List[Tuple[str, str]] = []
+        self._models_ok = False
+        self._models_for = ""
+        self._load_epoch = 0
+        self._models_epoch = 0
+        self._caps_epoch = 0
+        self.not_listed = False
+        # Renders held back while a list's popup is open (applied when it closes).
+        self._deferred: Set[str] = set()
+
+        column = QVBoxLayout(self)
+        column.setContentsMargins(0, 6, 0, 0)
+        column.setSpacing(6)
+        # The block's own small heading and its hint, as the sheet's other sections say theirs.
+        heading = QVBoxLayout()
+        heading.setContentsMargins(0, 0, 0, 0)
+        heading.setSpacing(1)
+        self.heading = _text_label(str(words["sections"]["model"]["title"]), "autoSubHeading", parent=self)
+        heading.addWidget(self.heading)
+        self.hint = _text_label(str(words["sections"]["model"]["hint"]), "autoViewMeta", parent=self)
+        heading.addWidget(self.hint)
+        column.addLayout(heading)
+
+        def field(label: str, widget: QWidget) -> QWidget:
+            box = QWidget(self)
+            col = QVBoxLayout(box)
+            col.setContentsMargins(0, 0, 0, 0)
+            col.setSpacing(4)
+            col.addWidget(_text_label(label, "autoViewMeta", parent=box))
+            widget.setParent(box)
+            col.addWidget(widget)
+            column.addWidget(box)
+            return box
+
+        self.provider_combo = _CatalogPickerCombo(self)
+        self.provider_combo.setAccessibleName(str(words["fields"]["provider"]))
+        self.provider_combo.activated.connect(self._on_provider)
+        field(str(words["fields"]["provider"]), self.provider_combo)
+        self.model_combo = _CatalogPickerCombo(self)
+        self.model_combo.setAccessibleName(str(words["fields"]["model"]))
+        self.model_combo.activated.connect(self._on_model)
+        self.model_field = field(str(words["fields"]["model"]), self.model_combo)
+        self.not_listed_label = _text_label(str(words["model_not_listed"]), "autoViewError", parent=self)
+        self.not_listed_label.hide()
+        column.addWidget(self.not_listed_label)
+        options = QWidget(self)
+        row = QHBoxLayout(options)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(8)
+        self.reasoning_combo = _CatalogPickerCombo(options)
+        self.reasoning_combo.setAccessibleName(REASONING_LABEL)
+        self.reasoning_combo.setToolTip(REASONING_LABEL)
+        self.reasoning_combo.activated.connect(self._on_reasoning)
+        self.speculation_combo = _CatalogPickerCombo(options)
+        self.speculation_combo.setAccessibleName(MTP_DEPTH_LABEL)
+        self.speculation_combo.activated.connect(self._on_speculation)
+        self._mtp_label = MTP_DEPTH_LABEL
+        for label, combo in ((REASONING_LABEL, self.reasoning_combo), (MTP_DEPTH_LABEL, self.speculation_combo)):
+            part = QWidget(options)
+            pc = QVBoxLayout(part)
+            pc.setContentsMargins(0, 0, 0, 0)
+            pc.setSpacing(4)
+            pc.addWidget(_text_label(label, "autoViewMeta", parent=part))
+            combo.setParent(part)
+            pc.addWidget(combo)
+            row.addWidget(part, 1)
+        # Reasoning and MTP depth side by side, each under its own label (no group label above them).
+        options.setAccessibleName(str(words["fields"]["reasoning_and_speed"]))
+        column.addWidget(options)
+        for combo, render in ((self.provider_combo, "providers"), (self.model_combo, "models"),
+                              (self.reasoning_combo, "options"), (self.speculation_combo, "options")):
+            combo.popup_closed.connect(lambda r=render: QTimer.singleShot(0, lambda: self._flush_deferred(r)))
+        for combo in (self.provider_combo, self.model_combo, self.reasoning_combo, self.speculation_combo):
+            # A long model name or the named default never widens the sheet past its minimum
+            # width: the list shrinks and elides; the popup still shows the whole name.
+            combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(8)
+        self._render_all()
+
+    # ------------------------------------------------------------ state
+
+    def value(self) -> Dict[str, Any]:
+        """The choice as `automation_model_from` reads it (``provider``/``model`` "" = the default)."""
+        return copy.deepcopy(self._value)
+
+    def default_label(self) -> str:
+        provider, model = self._gateway_default
+        base = str(self._words["model_default"])
+        return f"{base} · {provider} / {model}" if provider and model else base
+
+    def load(self, value: Mapping[str, Any]) -> None:
+        """Show ``value`` (the definition's model) and read the catalogs for it."""
+        if self.source is None or self.runner is None:
+            raise RuntimeError("AutomationModelPicker has no catalog source: the host must set `source` and `runner`.")
+        self._load_epoch += 1
+        self._saved = copy.deepcopy(dict(value))
+        self._value = copy.deepcopy(dict(value))
+        self.chosen = False
+        self._models, self._models_ok, self._models_for = [], False, ""
+        self._card, self._execution = None, {}
+        self._render_all()
+        epoch = self._load_epoch
+        source = self.source
+
+        def defaults() -> Tuple[Tuple[str, str], List[str]]:
+            row = (source.route_map() or {}).get(self.ROUTE_KEY)
+            pair = (str(getattr(row, "provider", "") or ""), str(getattr(row, "model", "") or "")) if row is not None else ("", "")
+            return pair, [str(v) for v in (source.reasoning_levels() or [])]
+
+        self._run(defaults, lambda ok, v: self._defaults_read(epoch, ok, v))
+        self._run(lambda: list(source.provider_choices(route_key=self.ROUTE_KEY) or []),
+                  lambda ok, v: self._providers_read(epoch, ok, v))
+        if self._value.get("provider"):
+            self._fetch_models(str(self._value["provider"]))
+        self._fetch_caps()
+
+    def _model_error(self, which: str, error: Any) -> str:
+        """The words file's sentence for a catalog that could not be read, with the reason."""
+        return str(self._words["model_errors"][which]).replace("{reason}", AutomationsHub.error_text(error))
+
+    def _run(self, work: Callable[[], Any], done: Callable[[bool, Any], None]) -> None:
+        if self.runner is None:
+            raise RuntimeError("AutomationModelPicker has no runner: catalog reads never run on the GUI thread.")
+        self.runner(work, done)
+
+    # ---------------------------------------------------------- catalogs
+
+    def _defaults_read(self, epoch: int, ok: bool, value: Any) -> None:
+        if epoch != self._load_epoch:
+            return
+        if ok:
+            self._gateway_default, self._levels = value
+        else:
+            self._gateway_default, self._levels = ("", ""), []
+            self.provider_combo.setToolTip(self._model_error("default", value))
+        self._render_all()
+        if not self._value.get("provider"):
+            self._fetch_caps()  # the default's own model decides what Reasoning and MTP offer
+
+    def _providers_read(self, epoch: int, ok: bool, value: Any) -> None:
+        if epoch != self._load_epoch:
+            return
+        self._providers = [(str(getattr(c, "id", "") or ""), str(getattr(c, "label", "") or getattr(c, "id", "") or "")) for c in (value if ok else [])]
+        if not ok:
+            self.provider_combo.setToolTip(self._model_error("providers", value))
+        self._render_providers()
+
+    def _fetch_models(self, provider: str) -> None:
+        self._models_epoch += 1
+        epoch = self._models_epoch
+        self._models, self._models_ok, self._models_for = [], False, ""
+        source = self.source
+        self._run(lambda: list(source.model_choices(route_key=self.ROUTE_KEY, provider=provider) or []),
+                  lambda ok, v: self._models_read(epoch, provider, ok, v))
+
+    def _models_read(self, epoch: int, provider: str, ok: bool, value: Any) -> None:
+        if epoch != self._models_epoch:
+            return
+        self._models = [(str(getattr(c, "id", "") or ""), str(getattr(c, "label", "") or getattr(c, "id", "") or "")) for c in (value if ok else [])]
+        self._models_ok = bool(ok)
+        self._models_for = provider
+        self.model_combo.setToolTip("" if ok else self._model_error("models", value))
+        self._render_models()
+
+    def _effective_pair(self) -> Tuple[str, str]:
+        provider, model = str(self._value.get("provider") or ""), str(self._value.get("model") or "")
+        return (provider, model) if provider and model else self._gateway_default
+
+    def _fetch_caps(self) -> None:
+        self._caps_epoch += 1
+        epoch = self._caps_epoch
+        provider, model = self._effective_pair()
+        self._card, self._execution = None, {}
+        if not model:
+            self._caps_loading = False
+            self._render_options()
+            return
+        self._caps_loading = True
+        self._render_options()
+        source = self.source
+
+        def read() -> Tuple[Any, Any]:
+            card = source.model_capabilities(model)
+            try:
+                execution = source.execution_capabilities(provider, model)
+            except Exception as exc:  # noqa: BLE001 - said under MTP (the Settings picker's rule)
+                execution = {"error": str(exc)}
+            return card, execution
+
+        self._run(read, lambda ok, v: self._caps_read(epoch, ok, v))
+
+    def _caps_read(self, epoch: int, ok: bool, value: Any) -> None:
+        if epoch != self._caps_epoch:
+            return
+        from ..model_options import usable_reasoning, usable_speculation
+
+        self._caps_loading = False
+        card, execution = value if ok else (None, {"error": AutomationsHub.error_text(value)})
+        self._card = dict(card) if isinstance(card, dict) and card else None
+        self._execution = execution if isinstance(execution, dict) else {}
+        # The kit's clearUnusableModelOptions: a stored level or depth the model rules out is
+        # dropped (and is sent only if the person then changes something).
+        if self._card is not None and self._value.get("reasoning"):
+            if not usable_reasoning(self._value["reasoning"], self._card):
+                self._value.pop("reasoning", None)
+        if "speculation" in self._value and not self._execution.get("error"):
+            usable = usable_speculation(self._value["speculation"], self._execution)
+            if usable is None:
+                self._value.pop("speculation", None)
+        self._render_options()
+
+    # ------------------------------------------------------------ render
+
+    def _render_all(self) -> None:
+        self._render_providers()
+        self._render_models()
+        self._render_options()
+
+    def _held(self, render: str, *combos: "_CatalogPickerCombo") -> bool:
+        """True (and remembered) when one of these lists has its popup open: never rebuilt under the pointer."""
+        if any(c.popup_open for c in combos):
+            self._deferred.add(render)
+            return True
+        return False
+
+    def _flush_deferred(self, render: str) -> None:
+        if render in self._deferred:
+            self._deferred.discard(render)
+            {"providers": self._render_providers, "models": self._render_models, "options": self._render_options}[render]()
+
+    def _render_providers(self) -> None:
+        combo = self.provider_combo
+        if self._held("providers", combo):
+            return
+        combo.blockSignals(True)
+        combo.clear()
+        combo.addItem(self.default_label(), "")
+        for pid, label in getattr(self, "_providers", []):
+            combo.addItem(label, pid)
+        current = str(self._value.get("provider") or "")
+        if current and combo.findData(current) < 0:
+            combo.addItem(current, current)  # chosen once, not listed now: kept selectable
+        combo.setCurrentIndex(max(0, combo.findData(current)))
+        combo.blockSignals(False)
+
+    def _render_models(self) -> None:
+        combo = self.model_combo
+        provider = str(self._value.get("provider") or "")
+        model = str(self._value.get("model") or "")
+        if self._held("models", combo):
+            return
+        combo.blockSignals(True)
+        combo.clear()
+        if not provider:
+            combo.addItem(self.default_label(), "")
+        else:
+            combo.addItem(self._placeholder_model, "")
+            if self._models_for == provider:
+                for mid, label in self._models:
+                    combo.addItem(label, mid)
+        saved = (str(self._saved.get("provider") or ""), str(self._saved.get("model") or ""))
+        listed = {mid for mid, _ in self._models}
+        self.not_listed = bool(
+            provider and model and (provider, model) == saved and self._models_for == provider
+            and self._models_ok and self._models and model not in listed
+        )
+        if provider and model and combo.findData(model) < 0:
+            suffix = f" {self._words['model_not_listed_suffix']}" if self.not_listed else ""
+            combo.addItem(f"{model}{suffix}", model)
+        combo.setCurrentIndex(max(0, combo.findData(model)))
+        combo.blockSignals(False)
+        self.not_listed_label.setVisible(self.not_listed)
+
+    def _render_options(self) -> None:
+        from ..model_options import reasoning_facts
+        from ..preferences import REASONING_EFFORT_LEVELS
+        from ..speculation import speculation_view
+        from .settings.route_editor import LEVEL_NOT_ADVERTISED, _REASONING_LABELS
+
+        if self._held("options", self.reasoning_combo, self.speculation_combo):
+            return
+        base = str(self._words["model_default"])
+        current = str(self._value.get("reasoning") or "")
+        combo = self.reasoning_combo
+        combo.blockSignals(True)
+        combo.clear()
+        combo.addItem(base, "")
+        levels = list(self._levels or REASONING_EFFORT_LEVELS)
+        if current and current not in levels:
+            levels.append(current)
+        facts = reasoning_facts(self._card) if self._card else {"levels": [], "support": None}
+        model = combo.model()
+        for level in levels:
+            combo.addItem(_REASONING_LABELS.get(level, level), level)
+            usable = facts["support"] is not False and (not facts["levels"] or level in facts["levels"])
+            item = model.item(combo.count() - 1) if hasattr(model, "item") else None
+            if item is not None:
+                item.setEnabled(usable)
+            combo.setItemData(combo.count() - 1, "" if usable else LEVEL_NOT_ADVERTISED, Qt.ToolTipRole)
+        combo.setCurrentIndex(max(0, combo.findData(current)))
+        combo.blockSignals(False)
+
+        view = speculation_view(self._execution or {}, self._value.get("speculation"), loading=self._caps_loading)
+        spec = self.speculation_combo
+        spec.blockSignals(True)
+        spec.clear()
+        selected = 0
+        for index, (value, label) in enumerate(view["choices"]):
+            # Item 0 is the inherited value: the automation inherits from its workflow, then the gateway.
+            spec.addItem(base + label[len("Gateway default"):] if index == 0 else label, value)
+            if value is not None and value == view["selected"]:
+                selected = index
+        spec.setCurrentIndex(selected)
+        spec.setEnabled(bool(view["enabled"]))
+        spec.setToolTip("\n".join(x for x in (self._mtp_label, view["note"], view["detail"]) if x))
+        spec.blockSignals(False)
+
+    # ----------------------------------------------------------- choices
+
+    def _on_provider(self, _index: int) -> None:
+        provider = str(self.provider_combo.currentData() or "")
+        if provider == str(self._value.get("provider") or ""):
+            return
+        # A new provider or model resets Reasoning and MTP (the kit's resetModelOptions).
+        self._value = {"provider": provider, "model": ""}
+        self.chosen = True
+        self._models, self._models_ok, self._models_for = [], False, ""
+        self._render_models()
+        if provider:
+            self._fetch_models(provider)
+        self._fetch_caps()
+        self.changed.emit()
+
+    def _on_model(self, _index: int) -> None:
+        model = str(self.model_combo.currentData() or "")
+        if model == str(self._value.get("model") or ""):
+            return
+        self._value = {"provider": str(self._value.get("provider") or ""), "model": model}
+        self.chosen = True
+        self._render_models()
+        self._fetch_caps()
+        self.changed.emit()
+
+    def _on_reasoning(self, _index: int) -> None:
+        level = str(self.reasoning_combo.currentData() or "")
+        if level:
+            self._value["reasoning"] = level
+        else:
+            self._value.pop("reasoning", None)
+        self.chosen = True
+        self.changed.emit()
+
+    def _on_speculation(self, _index: int) -> None:
+        value = self.speculation_combo.currentData()
+        if value is None:
+            self._value.pop("speculation", None)
+        else:
+            self._value["speculation"] = copy.deepcopy(value)
+        self.chosen = True
+        self.changed.emit()
 
 __all__ = [
     "AUTOMATION_GATEWAY_DEFAULT_TARGET",
@@ -472,6 +918,7 @@ def automation_row_qss() -> str:
     QScrollArea#autoScroll, QWidget#autoList {{ background: transparent; border: none; }}
     QLabel#autoViewTitle {{ color: {THEME.text_strong}; font-size: 14px; font-weight: 800; }}
     QLabel#autoViewMeta {{ color: {THEME.text_muted}; font-size: 11px; }}
+    QLabel#autoSubHeading {{ color: {THEME.text_strong}; font-size: 12px; font-weight: 700; }}
     /* Design pass 2026-10-28: the header is chips and icons, not sentences. */
     QLabel#autoChip {{
         color: {THEME.text_secondary}; background: {THEME.overlay_faint};
@@ -512,6 +959,11 @@ def automation_row_qss() -> str:
         border-radius: 8px; padding: 6px 8px; font-size: 11px;
     }}
     QLabel#autoViewNotice {{ color: {THEME.text_secondary}; font-size: 11px; }}
+    QLabel#autoFailed {{
+        color: {THEME.danger_text}; background: {THEME.danger_bg};
+        border: 1px solid {alpha(THEME.danger, 0.55)}; border-radius: 8px; padding: 5px 8px; font-size: 11px;
+    }}
+    QLabel#autoLiveLine {{ color: {THEME.accent_text}; font-size: 11px; font-weight: 600; }}
     QLabel#autoAttention {{
         color: {THEME.attention_text}; background: {THEME.attention_bg};
         border: 1px solid {THEME.attention_border}; border-radius: 8px; padding: 3px 8px; font-size: 11px;
@@ -590,7 +1042,7 @@ def automation_row_qss() -> str:
         border: none; border-radius: 8px; padding: 4px 12px; font-size: 11px; font-weight: 700;
     }}
     QPushButton#autoPrimary:disabled {{ background: {alpha(THEME.primary, 0.45)}; }}
-    QLineEdit#autoInput, QPlainTextEdit#autoInput, QComboBox#autoInput, QSpinBox#autoInput {{
+    QLineEdit#autoInput, QPlainTextEdit#autoInput, QComboBox#autoInput, QSpinBox#autoInput, QTimeEdit#autoInput {{
         background: {THEME.surface_raised}; border: 1px solid {THEME.border_subtle};
         border-radius: 7px; padding: 3px 7px; color: {THEME.text_primary}; font-size: 12px;
     }}
@@ -637,6 +1089,56 @@ def tool_call_line(call: Mapping[str, Any]) -> str:
         return " · ".join(f"{f['label']}: {f['value']}" for f in w.fallback) if w.fallback else "no arguments"
     head = " ".join(x for x in (w.lead, w.key) if x)
     return f"{head} ({', '.join(w.details)})" if w.details else head
+
+
+LIVE_STATES = ("starting", "thinking", "tool", "waiting", "retry")
+
+
+def elapsed_clock(started_at: Any, now: Optional[Any] = None) -> str:
+    """ "2:14" (m:ss), "1:02:09" past an hour, since ``started_at``, clamped at zero; "" unreadable."""
+    from datetime import datetime, timezone
+
+    from ..core.automations import _parse_ts
+
+    start = _parse_ts(started_at)
+    if start is None:
+        return ""
+    seconds = max(0, int(((now or datetime.now(timezone.utc)) - start).total_seconds()))
+    hours, rest = divmod(seconds, 3600)
+    minutes, secs = divmod(rest, 60)
+    return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
+
+
+def live_line(current: Optional[Mapping[str, Any]], now: Optional[Any] = None) -> str:
+    """The one line under a run in progress (spec C), from the detail's ``current_occurrence``:
+    "2:14 · Searching the web: "AI news" · 7 steps so far". A run waiting to retry (``backoff``)
+    and one only admitted are said from the occurrence's own status (the gateway serves no
+    ``live`` for them); "" when nothing can be said (no ``live``: the row reads "Running")."""
+    if not isinstance(current, Mapping):
+        return ""
+    words = EDIT_WORDS["live"]
+    status = current.get("status")
+    if status == "backoff":
+        return str(words["retry"]).replace("{attempt}", str(int(current.get("attempt") or 1)))
+    if status == "admitted":
+        return str(words["starting"])
+    live = current.get("live")
+    if not isinstance(live, Mapping) or live.get("state") not in LIVE_STATES:
+        return ""
+    state = str(live["state"])
+    if state == "tool" and isinstance(live.get("tool"), Mapping) and live["tool"].get("name"):
+        what = f"{describe_tool_call(live['tool']).verb} {tool_call_line(live['tool'])}"
+    elif state == "retry":
+        what = str(words["retry"]).replace("{attempt}", str(int(live.get("attempt") or 1)))
+    elif state == "tool":
+        return ""  # a tool state without its call: nothing true to say beyond "Running"
+    else:
+        what = str(words[state])
+    parts = [p for p in (elapsed_clock(live.get("started_at"), now), what) if p]
+    steps = live.get("steps_done")
+    if isinstance(steps, int) and not isinstance(steps, bool) and steps > 0:
+        parts.append(str(words["steps_one"]) if steps == 1 else str(words["steps_many"]).replace("{count}", str(steps)))
+    return " · ".join(parts)
 
 
 class _ToolCallLine(QLabel):
@@ -833,6 +1335,15 @@ class OccurrencePair(QWidget):
         )
         system.addWidget(self.more_button, 0, Qt.AlignVCenter)
         layout.addLayout(system)
+        # The live line of the run in progress (spec C), under its badge: one line, its height
+        # fixed so nothing below moves when the words change; hidden when nothing is served.
+        self.live_label = ElidedLabel("", self)
+        self.live_label.setObjectName("autoLiveLine")
+        self.live_label.setAlignment(Qt.AlignHCenter | Qt.AlignVCenter)
+        self.live_label.ensurePolished()
+        self.live_label.setFixedHeight(self.live_label.fontMetrics().height() + 4)
+        self.live_label.hide()
+        layout.addWidget(self.live_label)
 
         # -- the task: the chat's user bubble, without the envelope ---------
         _envelope, task_text = split_trigger_envelope(row.get("user_turn"))
@@ -908,6 +1419,12 @@ class OccurrencePair(QWidget):
         side.addWidget(self.answer, 0)
         side.addStretch(1)
         layout.addLayout(side)
+
+    def set_live(self, text: str) -> None:
+        """The live line's words ("" = hidden: the badge alone says "Running")."""
+        if text != self.live_label.full_text:
+            self.live_label.set_full_text(text)
+        self.live_label.setVisible(bool(text))
 
     def _turn(self, role: str, content: str, ts: str, width: int, render_turn: "TurnRenderer") -> QWidget:
         card = render_turn(role, content, ts, width)
@@ -1073,6 +1590,8 @@ class AutomationView(QFrame):
         self.pending: Optional[str] = None
         self._pending_before: Dict[str, Any] = {}
         self._pending_token = 0
+        # The command in flight came from the stopped automation's Restart (its confirmation line).
+        self._restarting = False
         self.next_cursor: Optional[str] = None
         self.busy = False
         self.pairs: List[OccurrencePair] = []
@@ -1090,6 +1609,8 @@ class AutomationView(QFrame):
         self.workflow_text = ""
         self.workspaces_text = ""
         self.continued: List[Mapping[str, Any]] = []
+        # The detail's `current_occurrence` (with its `live` fold, spec C): the run in progress.
+        self.live_current: Optional[Dict[str, Any]] = None
 
         # The list spans the history card's full inner width, exactly like the
         # chat's transcript (same x-edges for the bubbles); only the header is
@@ -1118,6 +1639,10 @@ class AutomationView(QFrame):
         self.more_menu.setToolTipsVisible(True)
         self.workflow_action = self.more_menu.addAction("Workflow: loading…")
         self.workflow_action.setEnabled(False)
+        # The model each run uses (the web Details row), once the definition is read.
+        self.model_action = self.more_menu.addAction("")
+        self.model_action.setEnabled(False)
+        self.model_action.setVisible(False)
         self.workspaces_action = self.more_menu.addAction("Workspaces…")
         self.workspaces_action.setEnabled(False)
         self.workspaces_action.triggered.connect(self._show_workspaces)
@@ -1206,27 +1731,31 @@ class AutomationView(QFrame):
         self.edit_save.clicked.connect(self._save_edit)
         self.edit_cancel = _button("Cancel", "autoControl", parent=sheet)
         self.edit_cancel.clicked.connect(self.edit_box.hide)
-        # A schedule@2 calendar rule (round 16): kind among Daily / Weekly / Monthly, the
-        # same fields as the Schedule sheet, and the gateway's line in THIS automation's
-        # time zone (kept on revise; never edited here).
+        # The schedule's kind (spec E, the operator's "every day at 8am"): Repeat · Daily · Weekly ·
+        # Monthly, the create sheet's kinds without "Once". A calendar rule has the Schedule sheet's
+        # fields and the gateway's line in THIS automation's time zone (kept on revise; never
+        # edited here). A change of kind writes schedule@2 (`revise_changes`).
+        self.edit_calendar_kind = QComboBox(sheet)
+        self.edit_calendar_kind.setObjectName("autoInput")
+        for kind in ("every", *CALENDAR_KINDS):
+            self.edit_calendar_kind.addItem(str(SCHEDULE_TEXT[f"kind_{kind}"]), kind)
+        self.edit_calendar_kind.setAccessibleName("Schedule kind")
+        self.edit_calendar_kind.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
         self.edit_calendar_host = QWidget(sheet)
         cal = QVBoxLayout(self.edit_calendar_host)
         cal.setContentsMargins(0, 0, 0, 0)
         cal.setSpacing(4)
-        cal.addWidget(_text_label(str(SCHEDULE_TEXT["legend"]), "autoViewMeta", parent=self.edit_calendar_host))
-        self.edit_calendar_kind = QComboBox(self.edit_calendar_host)
-        self.edit_calendar_kind.setObjectName("autoInput")
-        for kind in CALENDAR_KINDS:
-            self.edit_calendar_kind.addItem(str(SCHEDULE_TEXT[f"kind_{kind}"]), kind)
-        self.edit_calendar_kind.setAccessibleName("Schedule kind")
-        cal.addWidget(self.edit_calendar_kind)
         self.edit_calendar = CalendarRuleEditor(self.edit_calendar_host)
         cal.addWidget(self.edit_calendar)
         self.edit_served = ServedScheduleLine(whose="automation", parent=self.edit_calendar_host)
         cal.addWidget(self.edit_served)
-        self.edit_calendar_kind.currentIndexChanged.connect(lambda *_: self.edit_calendar.set_kind(str(self.edit_calendar_kind.currentData())))
+        self.edit_calendar_kind.currentIndexChanged.connect(lambda *_: self._sync_edit_kind())
         self.edit_calendar.changed.connect(self._preview_edit_rule)
         self.edit_calendar_host.hide()
+        # An automation started by an event has no schedule to edit: said, nothing offered.
+        self.edit_no_schedule = _text_label(str(EDIT_WORDS["edit"]["no_schedule"]), "autoViewMeta", parent=sheet)
+        self.edit_no_schedule.hide()
+        self.edit_schedule_kind_base: Optional[str] = None
         self.edit_workflow = AutomationWorkflowCombo(sheet)
         self.edit_workflow.setObjectName("autoInput")
         self.edit_workflow.setEnabled(False)
@@ -1263,9 +1792,20 @@ class AutomationView(QFrame):
         wr.setSpacing(6)
         wr.addWidget(self.edit_every, 0)
         wr.addStretch(1)
+        # The section is titled "When" already (the legend's word): the kind needs no second label.
+        self.edit_kind_field = sheet.field("when", "", self.edit_calendar_kind)
         self.edit_every_field = sheet.field("when", "Repeat every", when_row)
         sheet.field("when", "", self.edit_calendar_host)
+        sheet.field("when", "", self.edit_no_schedule)
         sheet.field("how", "Workflow", self.edit_workflow)
+        # Spec D: the pinned flow is not installed (the gateway's `flow_missing`): Save needs another.
+        self.edit_flow_missing = _text_label(str(EDIT_WORDS["edit"]["flow_not_installed"]), "autoViewError", parent=sheet)
+        self.edit_flow_missing.hide()
+        sheet.field("how", "", self.edit_flow_missing)
+        self.edit_workflow.currentIndexChanged.connect(lambda *_: self._sync_flow_missing())
+        # The model each run uses (spec: "fully editable"): Provider · Model · Reasoning & speed.
+        self.edit_model = AutomationModelPicker(sheet)
+        sheet.field("how", "", self.edit_model)
         memory_row = QWidget(sheet)
         mr = QHBoxLayout(memory_row)
         mr.setContentsMargins(0, 0, 0, 0)
@@ -1305,6 +1845,25 @@ class AutomationView(QFrame):
         self.notice_label = _text_label("", "autoViewNotice", parent=self)
         self.notice_label.hide()
         top.addWidget(self.notice_label)
+        # A failed automation (it stopped, spec D): what happened, the gateway's own sentence, and
+        # the Restart that fixes it (the kit's notice: `automation.resume`), always together.
+        self.failed_row = QWidget(self)
+        fr = QHBoxLayout(self.failed_row)
+        fr.setContentsMargins(0, 0, 0, 0)
+        self.failed_label = _text_label("", "autoFailed", parent=self.failed_row)
+        fr.addWidget(self.failed_label, 1)
+        failed_words = EDIT_WORDS["failed"]
+        self.restart_button = _button(str(failed_words["restart"]), "autoPrimary", parent=self.failed_row, tooltip=str(failed_words["restart_hint"]))
+        self.restart_button.setAccessibleDescription(str(failed_words["restart_hint"]))
+        self.restart_button.clicked.connect(lambda _=False: self._on_restart())
+        fr.addWidget(self.restart_button, 0, Qt.AlignBottom)
+        self.restart_button.hide()
+        self.failed_label.hide()
+        self.failed_row.hide()
+        top.addWidget(self.failed_row)
+        self.paused_label = _text_label("", "autoAttention", parent=self)
+        self.paused_label.hide()
+        top.addWidget(self.paused_label)
         # Slim: "2 runs waiting for you".
         self.attention_label = _text_label("", "autoAttention", parent=self)
         self.attention_label.hide()
@@ -1398,24 +1957,50 @@ class AutomationView(QFrame):
         lines = attention_lines(summary)
         self.attention_label.setText("\n".join(lines))
         self.attention_label.setVisible(bool(lines))
+        failed = summary.get("status") == "failed"
+        reason = summary.get("failed_reason")
+        # Two lines, as the kit's notice: the words file's explain line ("… has not restarted by
+        # itself. You can restart it now.") with the Restart button, on the button's own condition
+        # (the kit's `automationControls().resume.enabled`), then the served `failed_reason` (a plain
+        # fact: what happened and when) on its own line. Without Restart the served reason alone:
+        # the explain line would promise a restart nobody can do.
+        restartable = failed and automation_controls(summary)["resume"][0]
+        failed_lines = [str(EDIT_WORDS["failed"]["explain"])] if restartable else []
+        if isinstance(reason, str) and reason.strip():
+            failed_lines.append(reason.strip())
+        self.failed_label.setText("\n".join(failed_lines) if failed else "")
+        self.failed_label.setVisible(failed and bool(failed_lines))
+        self.restart_button.setVisible(restartable)
+        self.failed_row.setVisible(failed and bool(failed_lines))
+        # A paused automation says why when the gateway does (`paused_reason`: its flow is not
+        # installed, an admin made its workflow unavailable), as served.
+        paused = summary.get("paused_reason")
+        paused_text = paused.strip() if summary.get("status") == "paused" and isinstance(paused, str) else ""
+        self.paused_label.setText(paused_text)
+        self.paused_label.setVisible(bool(paused_text))
         if not self.edit_box.isVisibleTo(self):  # never under the user's typing
             self.edit_title.setText(str(summary.get("title") or ""))
             config = trigger.get("config") if isinstance(trigger.get("config"), Mapping) else {}
-            rule = calendar_when_from(config) if is_schedule_v2(trigger) else None
+            kind = schedule_kind_of(trigger)
+            rule = calendar_when_from(config) if kind in CALENDAR_KINDS else None
             has_interval = (trigger.get("source_id") == "schedule" or is_email_trigger(trigger)) and isinstance(config.get("every"), str)
             every = config.get("every") if has_interval else None
             self.edit_every.setText(str(every or ""))
-            self.edit_every.setEnabled(has_interval)
-            self.edit_every_field.setVisible(rule is None)
+            # A calendar rule can become an interval: the field is offered once Repeat is chosen.
+            self.edit_every.setEnabled(has_interval or kind is not None)
+            self._edit_has_interval = has_interval
+            self.edit_schedule_kind_base = kind
             self.edit_rule_base = rule
-            self.edit_calendar_host.setVisible(rule is not None)
+            self.edit_kind_field.setVisible(kind is not None)
+            self.edit_no_schedule.setVisible(is_event_trigger(trigger) and not is_email_trigger(trigger))
+            self.edit_calendar.blockSignals(True)
+            self.edit_calendar_kind.blockSignals(True)
+            self.edit_calendar_kind.setCurrentIndex(max(0, self.edit_calendar_kind.findData(kind or "every")))
             if rule is not None:
-                self.edit_calendar.blockSignals(True)
-                self.edit_calendar_kind.blockSignals(True)
-                self.edit_calendar_kind.setCurrentIndex(self.edit_calendar_kind.findData(rule.kind))
                 self.edit_calendar.set_rule(rule)
-                self.edit_calendar_kind.blockSignals(False)
-                self.edit_calendar.blockSignals(False)
+            self.edit_calendar_kind.blockSignals(False)
+            self.edit_calendar.blockSignals(False)
+            self._sync_edit_kind(preview=False)
             self.edit_context.setCurrentIndex(1 if summary.get("context_mode") == "growing" else 0)
             self.edit_max_tokens.setValue(int(summary.get("growing_max_tokens", DEFAULT_GROWING_MAX_TOKENS)))
         self._apply_controls()
@@ -1570,6 +2155,8 @@ class AutomationView(QFrame):
         switch.set_unavailable(None if enabled else reason, short=active_short_reason(self.summary, reason))
 
     def _apply_controls(self) -> None:
+        # Restart: one command at a time, like every control (disabled while one is in flight).
+        self.restart_button.setEnabled(bool(self.summary) and self.pending is None and not self.busy)
         if not self.summary:
             self._apply_active_switch(None)
             for button in self.control_buttons.values():
@@ -1630,10 +2217,125 @@ class AutomationView(QFrame):
             self.list_layout.addWidget(pair)
             self.pairs.append(pair)
         self._apply_pending_waits()
+        self._apply_live()
         if getattr(self, "_focus_until", 0.0):
             from PyQt5.QtCore import QTimer
 
             QTimer.singleShot(0, self._apply_attention_focus)  # the outline follows a rebuild
+
+    # ------------------------------------------------------ the live line
+
+    def set_live(self, current: Optional[Mapping[str, Any]]) -> None:
+        """The detail's ``current_occurrence`` (None: no run in progress)."""
+        self.live_current = copy.deepcopy(dict(current)) if isinstance(current, Mapping) else None
+        self._apply_live()
+
+    def live_pair(self) -> Optional[OccurrencePair]:
+        """The run in progress among the shown runs: by its run id, else (admitted: no run yet) its index."""
+        current = self.live_current
+        if not current:
+            return None
+        run_id = str(current.get("run_id") or "")
+        for pair in self.pairs:
+            if run_id and str(pair.view.row.get("run_id") or "") == run_id:
+                return pair
+        index = current.get("index")
+        return next((p for p in self.pairs if not run_id and p.index == index), None)
+
+    def tick_live(self, now: Optional[Any] = None) -> None:
+        """The elapsed time moves on the client (every second); nothing else is re-read."""
+        self._apply_live(now)
+
+    def _apply_live(self, now: Optional[Any] = None) -> None:
+        target = self.live_pair()
+        text = live_line(self.live_current, now) if target is not None else ""
+        for pair in self.pairs:
+            pair.set_live(text if pair is target else "")
+
+    # ------------------------------------------------- where the view opens
+
+    def scroll_to_newest_start(self) -> bool:
+        """Open on the newest run: its START (the system line) at the top of the list, after the
+        rebuilt pairs are laid out. False when there is no run."""
+        from PyQt5.QtCore import QTimer
+
+        import time as _time
+
+        if not self.pairs:
+            return False
+        bar = self.scroll.verticalScrollBar()
+        placed: List[int] = []
+        deadline = _time.monotonic() + 1.0
+
+        def _show_top(*_args: Any) -> None:
+            # The cards settle their heights over a few layout passes after the palette has its
+            # size: placed again while the opening settles (one second), unless the person
+            # scrolled meanwhile — the decision is the opening's, never a later refresh's.
+            if _time.monotonic() > deadline or not self.pairs or (placed and bar.value() != placed[-1]):
+                try:
+                    bar.rangeChanged.disconnect(_show_top)
+                except (TypeError, RuntimeError):
+                    pass
+                return
+            pair = self.pairs[-1]  # found again: the runs may have been rebuilt meanwhile
+            host = self.scroll.widget()
+            try:
+                self._flush_layout()
+                y = pair.mapTo(host, QPoint(0, 0)).y() if host is not None else pair.y()
+            except RuntimeError:  # rebuilt meanwhile
+                return
+            bar.setValue(max(0, int(y) - 12))
+            placed.append(bar.value())
+
+        bar.rangeChanged.connect(_show_top)
+        QTimer.singleShot(0, _show_top)
+        QTimer.singleShot(150, _show_top)
+        QTimer.singleShot(1050, _show_top)  # disconnects
+        return True
+
+    def _flush_layout(self) -> None:
+        """The rows laid out and the scroll range updated NOW (both are otherwise posted events)."""
+        from PyQt5.QtCore import QCoreApplication
+
+        self.list_layout.activate()
+        host = self.scroll.widget()
+        if host is not None:
+            QCoreApplication.sendPostedEvents(host, QEvent.LayoutRequest)
+        QCoreApplication.sendPostedEvents(self.scroll, QEvent.LayoutRequest)
+
+    def append_older(self, rows: Sequence[Mapping[str, Any]], *, next_cursor: Optional[str]) -> None:
+        """"Load older runs": the older runs go above, and what the person is looking at stays in
+        place (the offset grows by the height added above it)."""
+        from PyQt5.QtCore import QTimer
+
+        bar = self.scroll.verticalScrollBar()
+        viewport = self.scroll.viewport()
+        self._flush_layout()
+        # The run at the top of the view and where it is: found again after the rebuild.
+        anchor: Optional[Tuple[int, int]] = None
+        for pair in self.pairs:
+            y = pair.mapTo(viewport, QPoint(0, 0)).y()
+            if y + pair.height() > 0:
+                anchor = (pair.index, y)
+                break
+        self.set_occurrences(rows, next_cursor=next_cursor, append=True)
+        if anchor is None:
+            return
+
+        def _restore() -> None:
+            again = next((p for p in self.pairs if p.index == anchor[0]), None)
+            if again is None:
+                return
+            try:
+                self._flush_layout()
+                y = again.mapTo(viewport, QPoint(0, 0)).y()
+            except RuntimeError:  # rebuilt meanwhile
+                return
+            bar.setValue(bar.value() + (y - anchor[1]))
+
+        _restore()
+        QTimer.singleShot(0, _restore)
+        QTimer.singleShot(150, _restore)
 
     def list_width(self) -> int:
         """The width the turns are laid out in: the list's viewport, as the
@@ -1651,13 +2353,6 @@ class AutomationView(QFrame):
         width = self.list_width()
         for pair in self.pairs:
             pair.fit(width)
-
-    def scroll_to_latest(self) -> None:
-        """Newest run in view — after the rebuilt pairs are laid out."""
-        from PyQt5.QtCore import QTimer
-
-        bar = self.scroll.verticalScrollBar()
-        QTimer.singleShot(0, lambda: bar.setValue(bar.maximum()))
 
     def set_new_runs(self, indices: Iterable[int], failures: Iterable[int] = ()) -> None:
         """The runs whose results the person has not seen yet (attention items);
@@ -1770,6 +2465,8 @@ class AutomationView(QFrame):
                 self._rebuild_tool_rows()
                 self.edit_target = None
                 self.edit_definition = None
+                self.edit_model.hide()  # shown with this automation's model once its definition is read
+                self.edit_flow_missing.hide()
                 self.edit_email.setEnabled(False)
                 self.edit_workflow.setEnabled(False)
                 self.edit_tools.setEnabled(False)
@@ -1784,6 +2481,18 @@ class AutomationView(QFrame):
             return  # one command at a time; the buttons are disabled anyway
         self.begin_pending(control)
         self.control_requested.emit(control)
+
+    def _on_restart(self) -> None:
+        """The stopped automation's Restart (the kit's notice action): `automation.resume`, once;
+        once the gateway has it running again the view says "Back on. Next run: …"."""
+        # Only a stopped (failed) automation the gateway lets restart: the condition that shows the
+        # button (a paused one is turned back on with its switch; an archived one never resumes).
+        if self.pending is not None or not self.summary or self.summary.get("status") != "failed":
+            return
+        if not automation_controls(self.summary, busy=self.busy)["resume"][0]:
+            return
+        self._restarting = True
+        self._on_control("resume")
 
     def _confirm_archive(self) -> None:
         self.archive_confirm.hide()
@@ -1844,8 +2553,9 @@ class AutomationView(QFrame):
         timer.timeout.connect(timer.deleteLater)
         timer.start(self.PENDING_TIMEOUT_MS)
 
-    def end_pending(self, error: str = "") -> None:
-        """Back to the normal controls: confirmed (``error`` empty) or failed."""
+    def end_pending(self, error: str = "", *, confirmed: bool = False) -> None:
+        """Back to the normal controls: ``confirmed`` by the gateway's state, or failed (``error``,
+        or the caller sets it)."""
         if self.pending is None:
             return
         button = self.control_buttons.get(self.pending)
@@ -1855,9 +2565,13 @@ class AutomationView(QFrame):
             self.set_notice("")
         self.pending = None
         self._pending_before = {}
+        restarted = self._restarting
+        self._restarting = False
         self._apply_controls()
         if error:
             self.set_error(error)
+        elif restarted and confirmed:
+            self.set_notice(restarted_notice(self.summary))
 
     def _expire_pending(self, token: int) -> None:
         if self.pending is not None and token == self._pending_token:
@@ -1865,26 +2579,49 @@ class AutomationView(QFrame):
 
     def _check_pending(self) -> None:
         if self.pending is not None and self.summary and command_confirmed(self.pending, self._pending_before, self.summary):
-            self.end_pending()
+            self.end_pending(confirmed=True)
+
+    def _edit_kind(self) -> Optional[str]:
+        """The schedule kind chosen in Edit (None: this automation's kind is not edited here)."""
+        if self.edit_schedule_kind_base is None:
+            return None
+        return str(self.edit_calendar_kind.currentData())
+
+    def _sync_edit_kind(self, *, preview: bool = True) -> None:
+        """Repeat shows the interval, a calendar kind its rule and the gateway's line."""
+        kind = self._edit_kind()
+        calendar = kind in CALENDAR_KINDS
+        if calendar:
+            self.edit_calendar.set_kind(str(kind))
+        self.edit_every_field.setVisible(kind == "every" or (kind is None and bool(getattr(self, "_edit_has_interval", False))))
+        self.edit_calendar_host.setVisible(calendar)
+        if preview:
+            self._preview_edit_rule()
 
     def _edit_rule_trigger(self) -> Optional[Dict[str, Any]]:
-        """The edited calendar rule as the gateway will store it (the binding's time zone kept)."""
+        """The edited calendar rule as the gateway will store it (schedule@2; the binding's time
+        zone and limits kept, never its start_at / anchor)."""
         trigger = self.summary.get("trigger") if isinstance(self.summary.get("trigger"), Mapping) else {}
         rule, errors = calendar_config(self.edit_calendar.when())
         if errors:
             return None
         rules_keep = {k: v for k, v in (trigger.get("config") or {}).items() if k in ("time_zone", "count", "until")}
         rule.update(rules_keep)
-        return {"source_id": trigger.get("source_id"), "source_version": trigger.get("source_version"), "config": rule}
+        return {"source_id": "schedule", "source_version": SCHEDULE_VERSION, "config": rule}
 
     def _preview_edit_rule(self) -> None:
-        if getattr(self, "edit_rule_base", None) is None:
+        if self._edit_kind() not in CALENDAR_KINDS:
             return
         self.edit_served.request(self._edit_rule_trigger(), incomplete=" ".join(calendar_config(self.edit_calendar.when())[1]))
 
-    def _save_edit(self) -> None:
-        every = self.edit_every.text().strip() if self.edit_every.isEnabled() else None
-        changes, errors = revise_changes(
+    def edit_changes(self) -> Tuple[Optional[Dict[str, Any]], List[str]]:
+        """The whole PATCH the sheet holds (`revise_changes`, the one pure function), or errors."""
+        loaded = self.edit_target is not None
+        kind = self._edit_kind()
+        # The interval field is read only for the interval kind (or a kind Edit does not change):
+        # hidden behind a calendar kind, whatever it holds is not part of the form.
+        every = self.edit_every.text().strip() if self.edit_every.isEnabled() and kind in (None, "every") else None
+        return revise_changes(
             self.summary,
             title=self.edit_title.text(),
             every=every or None,
@@ -1893,33 +2630,21 @@ class AutomationView(QFrame):
             definition=self.edit_definition,
             notify_email=self.edit_email.isChecked() if self.edit_definition is not None else None,
             email_recipients=("self", "") if self.edit_recipients.text().strip() == "self" else ("list", self.edit_recipients.text()),
-            calendar=self.edit_calendar.when() if getattr(self, "edit_rule_base", None) is not None else None,
+            calendar=self.edit_calendar.when() if kind in CALENDAR_KINDS else None,
+            schedule_kind=kind,
+            prompt=self.edit_prompt.toPlainText() if loaded and getattr(self, "edit_prompt_base", None) is not None else None,
+            tool_modes=self.edit_modes if loaded else None,
+            tools=self.edit_tools.selection if loaded else UNCHANGED,
+            model=self.edit_model.value() if loaded and self.edit_model.chosen else None,
+            retarget=self.edit_workflow.currentData() if loaded and self.edit_workflow.retargeted() else None,
+            workspace=self.edit_workspaces.value if loaded else UNCHANGED,
         )
+
+    def _save_edit(self) -> None:
+        changes, errors = self.edit_changes()
         if errors:
             self.set_error(" ".join(errors))
             return
-        if self.edit_target is not None and self.edit_modes is not None and self.edit_modes != self.edit_modes_base:
-            # Per-tool Off / Ask / Auto: the offered tools and the definition's own approvals.
-            changes = changes or {}
-            changes.update(tool_mode_changes({**(self.edit_definition or {}), "target": self.edit_target}, self.edit_modes))
-        elif self.edit_target is not None and self.edit_tools.selection != _target_tools(self.edit_target):
-            target = _with_target_tools(self.edit_target, self.edit_tools.selection)
-            changes = changes or {}
-            changes["target"] = {key: target[key] for key in ("bundle_ref", "flow_id", "input_data") if key in target}
-        prompt = self.edit_prompt.toPlainText().strip()
-        if self.edit_target is not None and getattr(self, "edit_prompt_base", None) is not None and prompt and prompt != self.edit_prompt_base.strip():
-            changes = changes or {}
-            target = changes.get("target") or {key: self.edit_target[key] for key in ("bundle_ref", "flow_id", "interface", "input_data") if key in self.edit_target}
-            changes["target"] = {**target, "input_data": {**(target.get("input_data") or {}), "prompt": prompt}}
-        if self.edit_target is not None and self.edit_workflow.retargeted():
-            changes = changes or {}
-            data = (changes.get("target") or self.edit_target).get("input_data") or {}
-            changes["target"] = {**self.edit_workflow.currentData(), "input_data": _retarget_input(data)}
-        if self.edit_target is not None and self.edit_workspaces.value != self.edit_workspace_base:
-            # The Workspaces section's value rides the same revision (target.input_data.workspace).
-            changes = changes or {}
-            target = changes.get("target") or {key: self.edit_target[key] for key in ("bundle_ref", "flow_id", "input_data") if key in self.edit_target}
-            changes["target"] = {**target, "input_data": with_workspace(target.get("input_data") or {}, self.edit_workspaces.value)}
         self.edit_box.hide()
         if changes:
             self.revise_requested.emit(changes)
@@ -1942,11 +2667,23 @@ class AutomationView(QFrame):
         self.edit_prompt_base = str(data.get("prompt") or "") if isinstance(data.get("prompt"), str) else None
         self.edit_prompt.setPlainText(self.edit_prompt_base or "")
         self.edit_prompt.setEnabled(self.edit_prompt_base is not None)
+        self.edit_workflow.missing = self.summary.get("flow_missing") is True
         self.edit_workflow.set_workflows([], self.edit_target)
+        self._sync_flow_missing()
+        # The Model field exists only when the host gives it the gateway's catalogs (spec E: a
+        # section whose options the host does not pass is absent; the palette always does).
+        offered = self.edit_model.source is not None
+        self.edit_model.setVisible(offered)
+        if offered:
+            self.edit_model.load(automation_model_from(data))
         notify = definition.get("notify") or {}
         self.edit_email.setEnabled(True)
         self.edit_email.setChecked("email" in (notify.get("channels") or []))
         self.edit_recipients.setText(", ".join(notify.get("recipients") or ["self"]))
+
+    def _sync_flow_missing(self) -> None:
+        """The "not installed" sentence stays until another workflow is chosen (Save refuses it)."""
+        self.edit_flow_missing.setVisible(bool(self.edit_workflow.missing) and not self.edit_workflow.retargeted())
 
     def _set_edit_modes(self, modes: Mapping[str, str]) -> None:
         """The full tools dialog saved: its modes replace the editor's (nothing is stored yet)."""
@@ -2012,17 +2749,30 @@ class AutomationView(QFrame):
         """A newly opened automation: its ⋯ details are being read (ADR 0039)."""
         self.workflow_text = ""
         self.workflow_action.setText("Workflow: loading…")
+        self.model_text = ""
+        self.model_action.setVisible(False)
         self.set_workspaces_summary("")
 
     def set_workflow_detail(self, detail: Optional[Mapping[str, Any]]) -> None:
-        """The overflow menu's "Workflow: basic-agent 0.0.5" (no flow digest);
+        """The overflow menu's "Workflow: basic-agent 0.0.5" (no flow digest) and the Model row;
         ``None`` = the detail could not be read."""
         if detail is None:
             self.workflow_text = ""
             self.workflow_action.setText("Workflow: could not be read")
+            self.model_text = ""
+            self.model_action.setVisible(False)
             return
         self.workflow_text = workflow_text(detail)
         self.workflow_action.setText(self.workflow_text or "Workflow: not reported")
+        definition = detail.get("definition") if isinstance(detail.get("definition"), Mapping) else {}
+        target = definition.get("target") if isinstance(definition.get("target"), Mapping) else None
+        # A definition without a target says nothing about its model: no row rather than a guess.
+        self.model_text = (
+            f"{EDIT_WORDS['edit']['fields']['model']}: {automation_model_words(automation_model_from(target.get('input_data')))}"
+            if target is not None else ""
+        )
+        self.model_action.setText(self.model_text)
+        self.model_action.setVisible(bool(self.model_text))
 
 
 # ------------------------------------------- calendar "When" (round 16)
@@ -2882,6 +3632,8 @@ class AutomationsHub(QObject):
         # The gateway's count of paused automations (`paused_automations_count`); None when it
         # serves none (an older gateway: the switcher draws today's list).
         self.paused_count: Optional[int] = None
+        # The gateway's `failed_automations_count` (spec A); None when it serves none.
+        self.failed_count: Optional[int] = None
         # None = not asked yet; False = the gateway has no Automations API.
         self.available: Optional[bool] = None
         self.error = ""
@@ -2967,7 +3719,7 @@ class AutomationsHub(QObject):
                 attention = summary.get("attention") if isinstance(summary.get("attention"), Mapping) else {}
                 if int(attention.get("unseen_count") or 0) > 0:
                     pages[str(summary["automation_id"])] = self._attention_all(client, str(summary["automation_id"]))
-            return summaries, pages, archived, counts.get("paused")
+            return summaries, pages, archived, counts.get("paused"), counts.get("failed")
 
         def done(ok: bool, value: Any) -> None:
             self._polling = False
@@ -2977,8 +3729,9 @@ class AutomationsHub(QObject):
                 self.summaries = []
                 self.archived = []
                 self.paused_count = None
+                self.failed_count = None
             elif ok:
-                summaries, pages, archived, self.paused_count = value
+                summaries, pages, archived, self.paused_count, self.failed_count = value
                 self.available = True
                 self.error = ""
                 self.summaries = [dict(s) for s in summaries]

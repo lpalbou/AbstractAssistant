@@ -7,6 +7,10 @@ iPhone app); the Python package's history is in
 
 ## [Unreleased]
 
+### Changed
+
+- Settings shows the build number next to the version on the **About** row, for example `0.17.0 (41)`, so you can tell two installs of the same version apart without opening About.
+
 ### Fixed
 
 - Connectivity errors can suggest that the gateway's Mac is asleep. Offline-device, certificate, configuration and decoding failures keep their own error message.

@@ -4,12 +4,10 @@ import type { AutomationSummary, OccurrenceRow, RunToolPlan } from "@abstractfra
 import {
   AUTOMATION_INTERFACE,
   RUNS_SHOWN,
-  automationSections,
-  everyChoices,
+  automationListGroups,
   everyLabel,
-  latestDiscussable,
   newAutomationBody,
-  runMessages,
+  mergeRuns,
   titleAfterTask,
   titleOfTask,
   tokensOf,
@@ -28,20 +26,28 @@ const run = (index: number, status: string, extra: Partial<OccurrenceRow> = {}):
 
 const tools: RunToolPlan = { tools: ["web_search", "write_file"], allowed_tools: ["web_search", "write_file"], tool_policy: { auto_approve_tools: ["web_search"], require_approval_tools: [] } };
 
-describe("the list (ADR 0048)", () => {
-  it("draws the served order and folds the paused ones with the gateway's count", () => {
-    const page: AutomationsListing = { items: [row("b", "active", "active"), row("a", "completed", "active"), row("p", "paused", "paused")], next_cursor: null,
-      paused_automations_count: 4, archived_automations_count: 2, archived_automations: 2 };
-    const s = automationSections(page);
-    expect(s.main.map((r) => r.automation_id)).toEqual(["b", "a"]);
-    expect(s.paused.map((r) => r.automation_id)).toEqual(["p"]);
-    expect([s.pausedCount, s.archivedCount]).toEqual([4, 2]);
+describe("the list (ADR 0048, spec A): the kit's groups", () => {
+  it("draws the served order; Failed (status or section) and Paused folded with the gateway's counts; archived apart", () => {
+    const page: AutomationsListing = { items: [row("b", "active", "active"), row("f", "failed", "failed"), row("a", "completed", "active"),
+      row("p", "paused", "paused"), row("x", "archived", "archived")], next_cursor: null,
+      failed_automations_count: 3, paused_automations_count: 4, archived_automations_count: 2, archived_automations: 2 };
+    const g = automationListGroups(page);
+    expect(g.active.rows.map((r) => r.automation_id)).toEqual(["b", "a"]);
+    expect(g.failed.rows.map((r) => r.automation_id)).toEqual(["f"]);
+    expect(g.paused.rows.map((r) => r.automation_id)).toEqual(["p"]);
+    expect([g.failed.count, g.paused.count, g.archivedCount]).toEqual([3, 4, 2]);
   });
 
-  it("an older gateway (no section) gets every row as served and no Paused section", () => {
-    const s = automationSections({ items: [row("p", "paused"), row("a", "active")], next_cursor: null, archived_automations: 3 });
-    expect(s.main.map((r) => r.automation_id)).toEqual(["p", "a"]);
-    expect([s.paused.length, s.pausedCount, s.archivedCount]).toEqual([0, 0, 3]);
+  it("a failed automation an older gateway serves without a section is in Failed; no section = no Paused", () => {
+    const g = automationListGroups({ items: [row("p", "paused"), row("f", "failed"), row("a", "active")], next_cursor: null, archived_automations: 3 });
+    expect(g.active.rows.map((r) => r.automation_id)).toEqual(["p", "a"]);
+    expect([g.failed.rows.map((r) => r.automation_id), g.failed.count]).toEqual([["f"], 1]);
+    expect([g.paused.rows.length, g.paused.count, g.archivedCount]).toEqual([0, 0, 3]);
+  });
+
+  it("an active automation whose last run failed stays in the main list", () => {
+    const g = automationListGroups({ items: [{ ...row("a", "active", "active"), last_occurrence: { status: "failed" } } as unknown as AutomationSummary], next_cursor: null });
+    expect([g.active.rows.length, g.failed.count]).toEqual([1, 0]);
   });
 });
 
@@ -93,11 +99,9 @@ describe("a new automation, as the watch writes it", () => {
 });
 
 describe("choices and typed numbers", () => {
-  it("the watch's intervals, its own first when none is it", () => {
+  it("the watch's intervals, in the kit's words", () => {
     expect(everyLabel("1h")).toBe("Every hour");
     expect(everyLabel("12h")).toBe("Every 12 hours");
-    expect(everyChoices("60m")[0]).toBe("30s");
-    expect(everyChoices("90m")[0]).toBe("90m");
   });
 
   it("tokens: whole numbers, separators allowed", () => {
@@ -108,27 +112,11 @@ describe("choices and typed numbers", () => {
   });
 });
 
-describe("its runs as the conversation's messages", () => {
-  it("oldest first: what its trigger sent, then the answer, a failure, a wait, a run in progress", () => {
-    const rows = [run(4, "running"), run(3, "waiting", { waits: [{ run_id: "r3", wait_key: "k", kind: "tool_approval", reason: "user" }] }),
-      run(2, "failed", { failure: { reason_code: "x", message: "the provider timed out", attempts: 1 } }), run(1, "completed")];
-    const m = runMessages(rows);
-    expect(m.map((x) => [x.role, x.content])).toEqual([
-      ["user", "Check 1"], ["assistant", "Answer 1"],
-      ["user", "Check 2"], ["assistant", "It failed: the provider timed out"],
-      ["user", "Check 3"], ["assistant", "Waiting for you."],
-      ["user", "Check 4"], ["assistant", "Working…"],
-    ]);
-    expect(m[3].level).toBe("error");
+describe("its runs, read in pages", () => {
+  it("merged by run, a fresher read replaces a run, newest first; the run waiting for you", () => {
+    const rows = mergeRuns([run(2, "running"), run(1, "completed")], [run(3, "waiting", { waits: [{ run_id: "r3", wait_key: "k", kind: "ask_user", reason: "user" }] }), run(2, "completed")]);
+    expect(rows.map((r) => [r.index, r.status])).toEqual([[3, "waiting"], [2, "completed"], [1, "completed"]]);
     expect(waitingRun(rows)?.run_id).toBe("r3");
-    expect(latestDiscussable(rows)).toBe(2);
-  });
-
-  it("the latest ten only", () => {
-    const rows = Array.from({ length: 12 }, (_, i) => run(12 - i, "completed"));
-    const answers = runMessages(rows).filter((x) => x.role === "assistant");
-    expect(answers).toHaveLength(RUNS_SHOWN);
-    expect(answers[0].content).toBe("Answer 3");
-    expect(latestDiscussable([])).toBeNull();
+    expect(RUNS_SHOWN).toBe(10);
   });
 });

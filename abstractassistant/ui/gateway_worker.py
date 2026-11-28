@@ -7,6 +7,7 @@ Runs gateway ledger replay + streaming in a background QThread.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import threading
 import warnings
@@ -48,6 +49,8 @@ from ..gateway.replay_view import (
     follow_run,
     stats_from_view,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class GatewayWorker(QThread):
@@ -744,6 +747,7 @@ class GatewayWorker(QThread):
             if state["first"] and attach:
                 projector.suppress_history(view)
             state["first"] = False
+            state["status"] = str(view.get("status") or "").strip().lower()
             self._view_stats = stats_from_view(view)
             for art in view.get("artifacts") or []:
                 if "output" in str(art.get("path") or ""):
@@ -766,6 +770,7 @@ class GatewayWorker(QThread):
             on_online=self._mark_online,
             on_live=self._handle_delta,
             on_mode=_on_mode,
+            on_host=lambda paused: self._on_gateway_paused(paused, run_status=state.get("status", "")),
         )
         view = fold.view or {}
         status = str(view.get("status") or "").strip().lower()
@@ -906,6 +911,16 @@ class GatewayWorker(QThread):
         # any consumer that still reads it.
         self.event_emitted.emit({"type": "connection", "state": "offline", "reason": str(reason or "")})
         self.event_emitted.emit({"type": "status", "status": "offline", "reason": str(reason or "")})
+
+    def _on_gateway_paused(self, paused: bool, *, run_status: str = "") -> None:
+        """The gateway-wide pause, from the run's view stream (`event: host`): the message
+        waits, said as its own status; when execution resumes the run goes back to what its
+        view says (a run waiting for the person stays "waiting", otherwise "thinking")."""
+        if paused:
+            status = "gateway_paused"
+        else:
+            status = "waiting" if run_status == "waiting" else "thinking"
+        self.event_emitted.emit({"type": "status", "status": status})
 
     def _mark_online(self) -> None:
         if not self._offline:
@@ -1252,6 +1267,11 @@ class GatewayWorker(QThread):
                     self._answer_without_agent(session_id=session_id, turn_id=str(started.get("turn_id") or ""))
                     return
                 run_id = str(started.get("run_id") or "")
+                runner_warning = getattr(self._gateway, "last_runner_warning", None)
+                if runner_warning:
+                    # Logged only: the gateway's sentence is operator wording. A pause reaches the
+                    # palette through the run stream's `event: host` (`_on_gateway_paused`).
+                    logger.warning("The gateway accepted run %s with a warning: %s", run_id, runner_warning)
                 if self._llm_manager:
                     self._llm_manager.set_last_run_id(run_id)
                 self._root_run_id = str(run_id or "")

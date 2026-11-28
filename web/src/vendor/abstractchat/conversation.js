@@ -1010,6 +1010,9 @@ function internalArtifactMetadata(meta) {
   const envelope = meta.artifact_envelope_v1 && typeof meta.artifact_envelope_v1 === "object" ? meta.artifact_envelope_v1 : {};
   return [
     "node_trace_offload",
+    "run_store_offload",
+    "ledger_effect_offload",
+    "ledger_result_offload",
     "run_output_offload",
     "run_input_offload",
     "conversation_offload",
@@ -1333,7 +1336,7 @@ function boundedArtifactFetch(fetchGateway) {
 
 // dist/workflow_chat.js
 import { useEffect as useEffect17, useMemo as useMemo9, useRef as useRef14, useState as useState18 } from "react";
-import { Icon as Icon12, useAfTooltips } from "@abstractframework/ui-kit";
+import { Icon as Icon13, useAfTooltips } from "@abstractframework/ui-kit";
 
 // dist/chat_composer.js
 import { jsx as _jsx9, jsxs as _jsxs6 } from "react/jsx-runtime";
@@ -2339,7 +2342,8 @@ var ChatComposer = React4.forwardRef(function ChatComposer2(props, ref) {
 
 // dist/chat_thread.js
 import { jsx as _jsx19, jsxs as _jsxs15 } from "react/jsx-runtime";
-import { useEffect as useEffect14, useMemo as useMemo7, useRef as useRef11, useState as useState15 } from "react";
+import { useEffect as useEffect14, useLayoutEffect as useLayoutEffect4, useMemo as useMemo7, useRef as useRef11, useState as useState15 } from "react";
+import { Icon as Icon9 } from "@abstractframework/ui-kit";
 
 // dist/chat_message_card.js
 import { jsx as _jsx18, jsxs as _jsxs14 } from "react/jsx-runtime";
@@ -3617,6 +3621,26 @@ function ChatMessageCard(props) {
 }
 
 // dist/chat_thread.js
+var useBeforePaint2 = typeof window === "undefined" ? useEffect14 : useLayoutEffect4;
+var CHAT_JUMP_WORDS = { start: "Go to the beginning", end: "Go to the latest" };
+var CHAT_JUMP_HIDE_MS = 1400;
+function chatJumpLift(stack, actions, limitTop, gap = 6) {
+  const height = stack.bottom - stack.top;
+  let lift = 0;
+  const sorted = [...actions].sort((a, b) => b.bottom - a.bottom);
+  for (let pass = 0; pass < sorted.length + 1; pass++) {
+    const top = stack.top - lift;
+    const bottom = stack.bottom - lift;
+    const hit = sorted.find((a) => a.right > stack.left - gap && a.left < stack.right + gap && a.bottom > top - gap && a.top < bottom + gap);
+    if (!hit)
+      return lift;
+    const next = stack.bottom - hit.top + gap;
+    if (stack.bottom - next - height < limitTop)
+      return lift;
+    lift = next;
+  }
+  return lift;
+}
 function is_near_bottom(el, thresholdPx) {
   const thr = Math.max(0, Math.trunc(thresholdPx));
   const remaining = el.scrollHeight - el.scrollTop - el.clientHeight;
@@ -3627,7 +3651,55 @@ function ChatThread(props) {
   const auto = props.autoScroll !== false;
   const list_ref = useRef11(null);
   const bottom_ref = useRef11(null);
-  const [stick, set_stick] = useState15(true);
+  const open_at = props.openAt ?? null;
+  const [stick, set_stick] = useState15(() => !open_at);
+  const placed_ref = useRef11(null);
+  const own_scroll_ref = useRef11(null);
+  const hold_ref = useRef11(false);
+  const earlier = props.earlier ?? null;
+  const earlier_ref = useRef11(earlier);
+  earlier_ref.current = earlier;
+  const keep_ref = useRef11(null);
+  const last_ask_ref = useRef11(0);
+  const request_earlier = (by_scroll = false) => {
+    const e = earlier_ref.current;
+    const list = list_ref.current;
+    if (!e || e.loading || !list)
+      return;
+    const now = Date.now();
+    if (by_scroll && now - last_ask_ref.current < 1500)
+      return;
+    last_ask_ref.current = now;
+    const first = Array.isArray(props.messages) && props.messages.length ? String(props.messages[0].id ?? "") : "";
+    keep_ref.current = { first, from_bottom: list.scrollHeight - list.scrollTop };
+    e.onLoad();
+  };
+  const request_earlier_ref = useRef11(request_earlier);
+  request_earlier_ref.current = request_earlier;
+  const [jump, set_jump] = useState15({ mounted: false, visible: false, top: false, bottom: false, lift: 0, seq: 0 });
+  const jump_timer_ref = useRef11(null);
+  const jump_held_ref = useRef11(false);
+  const stack_ref = useRef11(null);
+  const hide_jump_later = () => {
+    if (jump_timer_ref.current)
+      clearTimeout(jump_timer_ref.current);
+    jump_timer_ref.current = setTimeout(() => {
+      if (!jump_held_ref.current)
+        set_jump((j) => j.visible ? { ...j, visible: false } : j);
+    }, CHAT_JUMP_HIDE_MS);
+  };
+  const show_jump = (el) => {
+    const top = el.scrollTop <= 4;
+    const bottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 4;
+    set_jump((j) => ({ ...j, mounted: true, visible: true, top, bottom, seq: j.seq + 1 }));
+    hide_jump_later();
+  };
+  const show_jump_ref = useRef11(show_jump);
+  show_jump_ref.current = show_jump;
+  useEffect14(() => () => {
+    if (jump_timer_ref.current)
+      clearTimeout(jump_timer_ref.current);
+  }, []);
   const msgs = useMemo7(() => Array.isArray(props.messages) ? props.messages : [], [props.messages]);
   const groups = useMemo7(() => {
     const toolRuns = /* @__PURE__ */ new Set();
@@ -3666,13 +3738,63 @@ function ChatThread(props) {
     const el = list_ref.current;
     if (!el)
       return;
-    const on_scroll = () => {
-      set_stick(is_near_bottom(el, threshold));
+    const on_scroll = (event) => {
+      if (own_scroll_ref.current !== null && el.scrollTop === own_scroll_ref.current) {
+        own_scroll_ref.current = null;
+        return;
+      }
+      own_scroll_ref.current = null;
+      if (event)
+        show_jump_ref.current(el);
+      if (el.scrollTop <= 24 && earlier_ref.current)
+        request_earlier_ref.current(true);
+      const near = is_near_bottom(el, threshold);
+      if (near)
+        hold_ref.current = false;
+      set_stick(near);
     };
     el.addEventListener("scroll", on_scroll, { passive: true });
-    on_scroll();
+    if (!open_at)
+      on_scroll();
     return () => el.removeEventListener("scroll", on_scroll);
   }, [auto, threshold]);
+  const open_key = open_at?.key ?? null;
+  const open_id = open_at?.messageId ?? null;
+  useBeforePaint2(() => {
+    if (open_key === null || open_id === null || placed_ref.current === open_key)
+      return;
+    const list = list_ref.current;
+    if (!list)
+      return;
+    const idx = groups.findIndex(({ group }) => group.some((m) => m.id === open_id));
+    const target2 = idx >= 0 ? list.children[idx + (earlier ? 1 : 0)] : void 0;
+    if (!target2)
+      return;
+    placed_ref.current = open_key;
+    hold_ref.current = true;
+    set_stick(false);
+    list.scrollTop += target2.getBoundingClientRect().top - list.getBoundingClientRect().top;
+    own_scroll_ref.current = list.scrollTop;
+    if (list.scrollHeight <= list.clientHeight + 1) {
+      hold_ref.current = false;
+      set_stick(true);
+    }
+  }, [open_key, open_id, groups]);
+  const first_id = msgs.length ? String(msgs[0].id ?? "") : "";
+  useBeforePaint2(() => {
+    const keep = keep_ref.current;
+    const list = list_ref.current;
+    if (!keep || !list)
+      return;
+    if (first_id === keep.first) {
+      if (!earlier)
+        keep_ref.current = null;
+      return;
+    }
+    keep_ref.current = null;
+    list.scrollTop = Math.max(0, list.scrollHeight - keep.from_bottom);
+    own_scroll_ref.current = list.scrollTop;
+  }, [first_id, earlier]);
   const content_signature = useMemo7(() => {
     let total = 0;
     for (const m of msgs) {
@@ -3689,11 +3811,13 @@ function ChatThread(props) {
   useEffect14(() => {
     if (!auto)
       return;
-    if (!stick)
+    if (!stick || hold_ref.current)
       return;
     const list = list_ref.current;
-    if (list)
+    if (list) {
       list.scrollTop = list.scrollHeight;
+      own_scroll_ref.current = list.scrollTop;
+    }
   }, [auto, stick, content_signature]);
   useEffect14(() => {
     if (!auto)
@@ -3702,8 +3826,10 @@ function ChatThread(props) {
     if (!list)
       return;
     const follow = () => {
-      if (stick)
+      if (stick && !hold_ref.current) {
         list.scrollTop = list.scrollHeight;
+        own_scroll_ref.current = list.scrollTop;
+      }
     };
     list.addEventListener("load", follow, true);
     list.addEventListener("loadedmetadata", follow, true);
@@ -3712,16 +3838,49 @@ function ChatThread(props) {
       list.removeEventListener("loadedmetadata", follow, true);
     };
   }, [auto, stick]);
-  return _jsxs15("div", { ref: list_ref, className: ["pc-chat-thread", props.className].filter(Boolean).join(" "), children: [!msgs.length ? props.empty || null : null, groups.map(({ group, notes }, idx) => {
+  useBeforePaint2(() => {
+    const list = list_ref.current;
+    const stack = stack_ref.current;
+    if (!jump.visible || !list || !stack || typeof stack.getBoundingClientRect !== "function")
+      return;
+    const r = stack.getBoundingClientRect();
+    const base = { top: r.top + jump.lift, bottom: r.bottom + jump.lift, left: r.left, right: r.right };
+    const actions = Array.from(list.querySelectorAll(".pc-chat-header-actions, .pc-chat-footer button, .pc-chat-footer summary, .pc-chat-attachments button")).map((a) => a.getBoundingClientRect()).filter((a) => a.width > 0 && a.height > 0);
+    const lift = Math.round(chatJumpLift(base, actions, list.getBoundingClientRect().top + 8));
+    if (lift !== jump.lift)
+      set_jump((j) => ({ ...j, lift }));
+  }, [jump.seq, jump.visible]);
+  const jump_to = (where) => {
+    const list = list_ref.current;
+    if (!list)
+      return;
+    const reduce = typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const top = where === "start" ? 0 : list.scrollHeight;
+    if (typeof list.scrollTo === "function")
+      list.scrollTo({ top, behavior: reduce ? "auto" : "smooth" });
+    else
+      list.scrollTop = top;
+  };
+  const hold_jump = () => {
+    jump_held_ref.current = true;
+    if (jump_timer_ref.current)
+      clearTimeout(jump_timer_ref.current);
+    set_jump((j) => j.visible ? j : { ...j, visible: true });
+  };
+  const release_jump = () => {
+    jump_held_ref.current = false;
+    hide_jump_later();
+  };
+  return _jsxs15("div", { ref: list_ref, className: ["pc-chat-thread", props.className].filter(Boolean).join(" "), children: [!msgs.length ? props.empty || null : null, earlier ? _jsx19("div", { className: "pc-chat-earlier", children: _jsx19("button", { type: "button", className: "pc-chat-earlier__button", "data-action": "load-earlier", disabled: Boolean(earlier.loading), "aria-busy": earlier.loading ? true : void 0, onClick: () => request_earlier(), children: earlier.loading ? earlier.loadingLabel || earlier.label : earlier.label }) }) : null, groups.map(({ group, notes }, idx) => {
     const m = group[0];
     const key = String(m.id || "") || String(m.ts || "") + ":" + String(m.role || "") + ":" + idx;
     return m.toolActivity ? _jsx19(ToolActivityGroup, { tools: group.map((message) => message.toolActivity), notes, statistics: group[group.length - 1].statistics, showCopy: props.messageProps?.showCopy }, key) : _jsx19(ChatMessageCard, { message: m, ...props.messageProps || {} }, key);
-  }), props.after, _jsx19("div", { ref: bottom_ref })] });
+  }), props.after, _jsx19("div", { ref: bottom_ref }), jump.mounted ? _jsx19("div", { className: "pc-chat-jump", "data-visible": jump.visible ? "true" : "false", style: { ["--pc-jump-lift"]: `${jump.lift}px` }, children: _jsxs15("div", { ref: stack_ref, className: "pc-chat-jump__stack", onPointerEnter: hold_jump, onPointerLeave: release_jump, onFocus: hold_jump, onBlur: release_jump, children: [_jsx19("button", { type: "button", className: "pc-chat-jump__button", "data-action": "jump-start", "aria-label": CHAT_JUMP_WORDS.start, title: CHAT_JUMP_WORDS.start, hidden: jump.top, onClick: () => jump_to("start"), children: _jsx19(Icon9, { name: "chevronDown", size: 16, className: "pc-chat-jump__up" }) }), _jsx19("button", { type: "button", className: "pc-chat-jump__button", "data-action": "jump-end", "aria-label": CHAT_JUMP_WORDS.end, title: CHAT_JUMP_WORDS.end, hidden: jump.bottom, onClick: () => jump_to("end"), children: _jsx19(Icon9, { name: "chevronDown", size: 16 }) })] }) }) : null] });
 }
 
 // dist/composer_attachments.js
 import { jsx as _jsx20, jsxs as _jsxs16 } from "react/jsx-runtime";
-import { Icon as Icon9 } from "@abstractframework/ui-kit";
+import { Icon as Icon10 } from "@abstractframework/ui-kit";
 var PREVIEW_SCHEMES = /* @__PURE__ */ new Set(["blob:", "data:", "http:", "https:"]);
 function previewSource(src) {
   const value = String(src || "").trim();
@@ -3753,7 +3912,7 @@ function ComposerAttachmentChips(props) {
     const pending = item.state === "queued" || item.state === "uploading";
     const { meta, state } = chipMeta(item);
     const thumb = previewSource(item.thumbnailUrl);
-    return _jsxs16("div", { role: "listitem", tabIndex: 0, className: `pc-attachment-chip is-${item.state}`, "data-state": item.state, "aria-label": `${item.name}, ${state}`, "aria-busy": pending || void 0, children: [_jsx20("span", { className: "pc-attachment-chip__icon", "aria-hidden": "true", children: thumb ? _jsx20("img", { className: "pc-attachment-chip__thumb", src: thumb, alt: "", loading: "lazy" }) : pending ? _jsx20("span", { className: "pc-attachment-chip__spinner" }) : item.state === "attached" ? _jsx20(Icon9, { name: "paperclip", size: 13 }) : _jsx20(Icon9, { name: "warning", size: 13 }) }), _jsxs16("span", { className: "pc-attachment-chip__body", children: [_jsx20("span", { className: "pc-attachment-chip__name", title: item.name, children: item.name }), meta ? _jsx20("span", { className: "pc-attachment-chip__meta", children: meta }) : null] }), item.state === "failed" && props.onRetry ? _jsxs16("button", { type: "button", className: "pc-attachment-chip__action pc-attachment-chip__retry", "data-action": "retry", "aria-label": `Retry ${item.name}`, title: "Retry upload", disabled: props.disabled, onClick: () => props.onRetry?.(item.id), children: [_jsx20(Icon9, { name: "refresh", size: 12 }), _jsx20("span", { children: "Retry" })] }) : null, props.onRemove ? _jsx20("button", { type: "button", className: "pc-attachment-chip__action", "data-action": "remove", "aria-label": `Remove ${item.name}`, title: `Remove ${item.name}`, disabled: props.disabled, onClick: () => props.onRemove?.(item.id), children: _jsx20(Icon9, { name: "x", size: 12 }) }) : null] }, item.id);
+    return _jsxs16("div", { role: "listitem", tabIndex: 0, className: `pc-attachment-chip is-${item.state}`, "data-state": item.state, "aria-label": `${item.name}, ${state}`, "aria-busy": pending || void 0, children: [_jsx20("span", { className: "pc-attachment-chip__icon", "aria-hidden": "true", children: thumb ? _jsx20("img", { className: "pc-attachment-chip__thumb", src: thumb, alt: "", loading: "lazy" }) : pending ? _jsx20("span", { className: "pc-attachment-chip__spinner" }) : item.state === "attached" ? _jsx20(Icon10, { name: "paperclip", size: 13 }) : _jsx20(Icon10, { name: "warning", size: 13 }) }), _jsxs16("span", { className: "pc-attachment-chip__body", children: [_jsx20("span", { className: "pc-attachment-chip__name", title: item.name, children: item.name }), meta ? _jsx20("span", { className: "pc-attachment-chip__meta", children: meta }) : null] }), item.state === "failed" && props.onRetry ? _jsxs16("button", { type: "button", className: "pc-attachment-chip__action pc-attachment-chip__retry", "data-action": "retry", "aria-label": `Retry ${item.name}`, title: "Retry upload", disabled: props.disabled, onClick: () => props.onRetry?.(item.id), children: [_jsx20(Icon10, { name: "refresh", size: 12 }), _jsx20("span", { children: "Retry" })] }) : null, props.onRemove ? _jsx20("button", { type: "button", className: "pc-attachment-chip__action", "data-action": "remove", "aria-label": `Remove ${item.name}`, title: `Remove ${item.name}`, disabled: props.disabled, onClick: () => props.onRemove?.(item.id), children: _jsx20(Icon10, { name: "x", size: 12 }) }) : null] }, item.id);
   }) });
 }
 
@@ -3882,7 +4041,7 @@ var DragPresence = class {
 // dist/workflow_interaction.js
 import { jsxs as _jsxs17, jsx as _jsx21 } from "react/jsx-runtime";
 import { useEffect as useEffect15, useRef as useRef12, useState as useState16 } from "react";
-import { Icon as Icon10 } from "@abstractframework/ui-kit";
+import { Icon as Icon11 } from "@abstractframework/ui-kit";
 
 // dist/workflow_interaction_core.js
 function submitWorkflowInteraction(interaction, submission) {
@@ -4037,19 +4196,19 @@ function WorkflowInteractionPanel(props) {
   } else if (interaction.kind === "tool-approval" && conversation) {
     const request = interaction.publicRequest;
     const needsReview = !request || request.reviewRequired;
-    body = _jsxs17("div", { className: "pc-workflow-interaction__body pc-public-approval", children: [_jsxs17("div", { className: "pc-public-approval__context", children: [_jsxs17("div", { className: "pc-public-approval__reason", children: [_jsx21("p", { className: "pc-public-approval__reason-label", children: "Why I\u2019m asking" }), _jsx21("p", { children: request?.explanation?.text || "The reason for this request isn\u2019t available here." })] }), request?.actions.length ? _jsx21("ul", { className: "pc-public-approval__targets", "aria-label": "What this will do", "data-uniform": request.actions.every((a) => a.kind === request.actions[0].kind) && !["write", "edit", "unknown"].includes(request.actions[0].kind) || void 0, children: request.actions.map((action, index) => _jsxs17("li", { children: [_jsx21(Icon10, { name: action.kind === "page" || action.kind === "search" ? "book" : action.kind === "write" || action.kind === "edit" ? "edit" : action.kind === "folder" ? "folder" : action.kind === "unknown" ? "info" : "file", size: 20 }), _jsxs17("span", { children: [_jsx21("span", { className: "pc-public-approval__action", children: action.label }), action.target ? _jsx21("span", { className: "pc-public-approval__target", children: action.target }) : null] })] }, index)) }) : null, needsReview ? _jsx21("p", { className: "pc-public-approval__note", children: "I can\u2019t describe this request clearly here. Review the details before allowing it." }) : null] }, interactionKey), _jsxs17("div", { className: "pc-workflow-interaction__buttons pc-public-approval__buttons", children: [deferButton(interaction.onDefer, interaction.deferLabel || L.decideLater), _jsxs17("button", { type: "button", className: "pc-workflow-interaction__deny", "data-decision": "deny", disabled, onClick: () => void run({ kind: "deny" }, interaction.onDeny), children: [_jsx21(Icon10, { name: "x", size: 18 }), pending?.kind === "deny" ? "Declining\u2026" : interaction.denyLabel || L.deny] }), !needsReview ? _jsxs17("button", { type: "button", className: "pc-btn", "data-decision": "approve", disabled, title: interaction.approveTitle, onClick: () => void run({ kind: "approve" }, interaction.onApprove), children: [_jsx21(Icon10, { name: "check", size: 18 }), pending?.kind === "approve" ? "Allowing\u2026" : interaction.approveLabel || L.allow] }) : null, !needsReview && interaction.onApproveAll ? _jsxs17("button", { type: "button", className: "pc-workflow-interaction__allow-all", "data-decision": "approve-all", disabled, title: interaction.approveAllTitle, onClick: () => void run({ kind: "approve-all" }, interaction.onApproveAll), children: [_jsx21(Icon10, { name: "wrench", size: 18 }), pending?.kind === "approve-all" ? "Allowing\u2026" : interaction.approveAllLabel || L.allowAll] }) : null, props.onReviewTechnical ? _jsxs17("button", { type: "button", className: "pc-public-approval__review", disabled, onClick: props.onReviewTechnical, children: [_jsx21(Icon10, { name: "list", size: 18 }), "Review details"] }) : null] }), needsReview && !props.onReviewTechnical ? _jsx21("p", { className: "pc-public-approval__note", children: "Switch to the conversation\u2019s detailed view to review this request." }) : null, interaction.scopeNote ? _jsx21("p", { className: "pc-public-approval__note", role: "note", children: interaction.scopeNote }) : null, interaction.deniedNote ? _jsx21("p", { className: "pc-public-approval__note", role: "note", children: "Some of these actions are blocked by this session\u2019s permissions. Allow cannot override that choice. Review details to see what is blocked." }) : null] });
+    body = _jsxs17("div", { className: "pc-workflow-interaction__body pc-public-approval", children: [_jsxs17("div", { className: "pc-public-approval__context", children: [_jsxs17("div", { className: "pc-public-approval__reason", children: [_jsx21("p", { className: "pc-public-approval__reason-label", children: "Why I\u2019m asking" }), _jsx21("p", { children: request?.explanation?.text || "The reason for this request isn\u2019t available here." })] }), request?.actions.length ? _jsx21("ul", { className: "pc-public-approval__targets", "aria-label": "What this will do", "data-uniform": request.actions.every((a) => a.kind === request.actions[0].kind) && !["write", "edit", "unknown"].includes(request.actions[0].kind) || void 0, children: request.actions.map((action, index) => _jsxs17("li", { children: [_jsx21(Icon11, { name: action.kind === "page" || action.kind === "search" ? "book" : action.kind === "write" || action.kind === "edit" ? "edit" : action.kind === "folder" ? "folder" : action.kind === "unknown" ? "info" : "file", size: 20 }), _jsxs17("span", { children: [_jsx21("span", { className: "pc-public-approval__action", children: action.label }), action.target ? _jsx21("span", { className: "pc-public-approval__target", children: action.target }) : null] })] }, index)) }) : null, needsReview ? _jsx21("p", { className: "pc-public-approval__note", children: "I can\u2019t describe this request clearly here. Review the details before allowing it." }) : null] }, interactionKey), _jsxs17("div", { className: "pc-workflow-interaction__buttons pc-public-approval__buttons", children: [deferButton(interaction.onDefer, interaction.deferLabel || L.decideLater), _jsxs17("button", { type: "button", className: "pc-workflow-interaction__deny", "data-decision": "deny", disabled, onClick: () => void run({ kind: "deny" }, interaction.onDeny), children: [_jsx21(Icon11, { name: "x", size: 18 }), pending?.kind === "deny" ? "Declining\u2026" : interaction.denyLabel || L.deny] }), !needsReview ? _jsxs17("button", { type: "button", className: "pc-btn", "data-decision": "approve", disabled, title: interaction.approveTitle, onClick: () => void run({ kind: "approve" }, interaction.onApprove), children: [_jsx21(Icon11, { name: "check", size: 18 }), pending?.kind === "approve" ? "Allowing\u2026" : interaction.approveLabel || L.allow] }) : null, !needsReview && interaction.onApproveAll ? _jsxs17("button", { type: "button", className: "pc-workflow-interaction__allow-all", "data-decision": "approve-all", disabled, title: interaction.approveAllTitle, onClick: () => void run({ kind: "approve-all" }, interaction.onApproveAll), children: [_jsx21(Icon11, { name: "wrench", size: 18 }), pending?.kind === "approve-all" ? "Allowing\u2026" : interaction.approveAllLabel || L.allowAll] }) : null, props.onReviewTechnical ? _jsxs17("button", { type: "button", className: "pc-public-approval__review", disabled, onClick: props.onReviewTechnical, children: [_jsx21(Icon11, { name: "list", size: 18 }), "Review details"] }) : null] }), needsReview && !props.onReviewTechnical ? _jsx21("p", { className: "pc-public-approval__note", children: "Switch to the conversation\u2019s detailed view to review this request." }) : null, interaction.scopeNote ? _jsx21("p", { className: "pc-public-approval__note", role: "note", children: interaction.scopeNote }) : null, interaction.deniedNote ? _jsx21("p", { className: "pc-public-approval__note", role: "note", children: "Some of these actions are blocked by this session\u2019s permissions. Allow cannot override that choice. Review details to see what is blocked." }) : null] });
   } else if (interaction.kind === "tool-approval") {
     body = _jsxs17("div", { className: "pc-workflow-interaction__body", children: [_jsxs17("div", { className: "pc-workflow-interaction__prompt", children: ["Allow ", _jsx21("strong", { children: interaction.toolName }), " to run?"] }), interaction.detail ? card ? _jsxs17("details", { className: "pc-workflow-interaction__review", children: [_jsx21("summary", { children: "Review" }), _jsx21("div", { className: "pc-workflow-interaction__detail", children: interaction.detail })] }) : _jsx21("div", { className: "pc-workflow-interaction__detail", children: interaction.detail }) : null, _jsxs17("div", { className: "pc-workflow-interaction__buttons", children: [deferButton(interaction.onDefer, interaction.deferLabel || L.decideLater), _jsx21("button", { type: "button", className: "pc-workflow-interaction__deny", "data-decision": "deny", disabled, onClick: () => void run({ kind: "deny" }, interaction.onDeny), children: pending?.kind === "deny" ? "Denying\u2026" : interaction.denyLabel || L.deny }), _jsx21("button", { type: "button", className: "pc-btn", "data-decision": "approve", disabled, title: interaction.approveTitle, onClick: () => void run({ kind: "approve" }, interaction.onApprove), children: pending?.kind === "approve" ? "Allowing\u2026" : interaction.approveLabel || L.allow }), interaction.onApproveAll ? _jsx21("button", { type: "button", className: "pc-workflow-interaction__allow-all", "data-decision": "approve-all", disabled, title: interaction.approveAllTitle, onClick: () => void run({ kind: "approve-all" }, interaction.onApproveAll), children: pending?.kind === "approve-all" ? "Allowing\u2026" : interaction.approveAllLabel || L.allowAll }) : null] }), interaction.scopeNote ? _jsx21("p", { className: "pc-workflow-interaction__scope-note", role: "note", "data-scope-note": "", children: interaction.scopeNote }) : null, interaction.deniedNote ? _jsx21("p", { className: "pc-workflow-interaction__unavailable", role: "note", "data-denied-note": "", children: interaction.deniedNote }) : null] });
   } else {
     body = _jsxs17("div", { className: "pc-workflow-interaction__body", children: [_jsx21("div", { className: "pc-workflow-interaction__prompt", children: interaction.prompt }), _jsxs17("label", { className: "pc-workflow-interaction__entry", children: [_jsx21("span", { children: interaction.payloadLabel || (interaction.eventName ? `Payload for ${interaction.eventName}` : "Event payload") }), _jsx21("textarea", { value: payload, onChange: (event) => setPayload(event.target.value), placeholder: interaction.payloadPlaceholder || "Enter payload", rows: card ? 1 : 2, "aria-label": interaction.payloadLabel || (interaction.eventName ? `Payload for ${interaction.eventName}` : "Event payload"), disabled }, `${interactionKey}:payload`)] }), _jsx21("div", { className: "pc-workflow-interaction__buttons", children: _jsx21("button", { type: "button", className: "pc-btn", "data-decision": "send-event", disabled, onClick: () => void run({ kind: "event", payload }, () => interaction.onSend(payload)), children: pending?.kind === "event" ? "Sending\u2026" : interaction.sendLabel || L.sendEvent }) })] });
   }
-  return _jsxs17("section", { className: ["pc-workflow-interaction", card ? "pc-workflow-interaction--card" : "", conversation ? "pc-workflow-interaction--conversation" : ""].filter(Boolean).join(" "), "data-variant": props.variant || "panel", "aria-labelledby": `pc-workflow-interaction-${interactionKey}`, children: [_jsxs17("div", { className: "pc-workflow-interaction__heading", children: [_jsx21(Icon10, { name: interaction.kind === "tool-approval" ? conversation ? "lock" : "warning" : interaction.kind === "event-wait" ? "history" : "info", size: card ? 14 : 16 }), _jsxs17("div", { children: [_jsx21("h3", { className: conversation && interaction.kind === "tool-approval" ? "pc-workflow-interaction__prompt" : void 0, tabIndex: -1, id: `pc-workflow-interaction-${interactionKey}`, children: title }), interaction.description && !(conversation && interaction.kind === "tool-approval") ? _jsx21("div", { className: "pc-workflow-interaction__description", children: interaction.description }) : null] })] }), body, failure ? _jsx21(ActionError, { message: conversation ? "Your choice could not be sent." : failure.message, onRetry: retry, disabled }) : null, _jsx21("div", { className: "pc-workflow-interaction__outcome", "aria-live": "polite", children: outcome })] });
+  return _jsxs17("section", { className: ["pc-workflow-interaction", card ? "pc-workflow-interaction--card" : "", conversation ? "pc-workflow-interaction--conversation" : ""].filter(Boolean).join(" "), "data-variant": props.variant || "panel", "aria-labelledby": `pc-workflow-interaction-${interactionKey}`, children: [_jsxs17("div", { className: "pc-workflow-interaction__heading", children: [_jsx21(Icon11, { name: interaction.kind === "tool-approval" ? conversation ? "lock" : "warning" : interaction.kind === "event-wait" ? "history" : "info", size: card ? 14 : 16 }), _jsxs17("div", { children: [_jsx21("h3", { className: conversation && interaction.kind === "tool-approval" ? "pc-workflow-interaction__prompt" : void 0, tabIndex: -1, id: `pc-workflow-interaction-${interactionKey}`, children: title }), interaction.description && !(conversation && interaction.kind === "tool-approval") ? _jsx21("div", { className: "pc-workflow-interaction__description", children: interaction.description }) : null] })] }), body, failure ? _jsx21(ActionError, { message: conversation ? "Your choice could not be sent." : failure.message, onRetry: retry, disabled }) : null, _jsx21("div", { className: "pc-workflow-interaction__outcome", "aria-live": "polite", children: outcome })] });
 }
 
 // dist/avatar_conversation.js
 import { jsx as _jsx22, jsxs as _jsxs18, Fragment as _Fragment8 } from "react/jsx-runtime";
 import React7, { useCallback as useCallback5, useEffect as useEffect16, useId as useId5, useMemo as useMemo8, useRef as useRef13, useState as useState17 } from "react";
-import { Icon as Icon11 } from "@abstractframework/ui-kit";
+import { Icon as Icon12 } from "@abstractframework/ui-kit";
 
 // dist/conversation_model.js
 var DEFAULT_CONVERSATION_CUES = {
@@ -4400,7 +4559,7 @@ function AvatarConversationSession(props) {
   return _jsxs18("section", { ref: section, className: "pc-avatar-conversation", "aria-label": "Avatar conversation", "data-state": state, "data-has-request": hasRequest || void 0, "data-compact": hasRequest || void 0, "data-has-findings": findings.length ? "" : void 0, "data-findings-open": findings.length && findingsOpen ? "" : void 0, onKeyDown: (event) => {
     if (event.key === "Escape" && findingsOpen && findings.length)
       closeFindings();
-  }, children: [_jsxs18("div", { className: "pc-avatar-conversation__presence", children: [_jsx22("div", { className: "pc-avatar-conversation__scene", children: props.avatar }), _jsx22("p", { className: "pc-avatar-conversation__status", role: "status", children: labels[state] })] }), findings.length ? _jsxs18("aside", { className: "pc-avatar-conversation__findings", "aria-label": "Findings", children: [_jsxs18("div", { className: "pc-avatar-conversation__findings-head", children: [_jsx22("h2", { children: "Findings" }), _jsx22("button", { ref: closeButton, type: "button", className: "pc-avatar-conversation__findings-close", onClick: closeFindings, children: "Close" })] }), _jsx22("ol", { children: findings.map((finding) => _jsx22("li", { children: _jsx22(FindingCard, { ...card, finding, onOpen: interrupt }) }, finding.key)) })] }) : null, attention && attention.kind !== "completion" && !hasRequest ? _jsxs18("p", { className: "pc-avatar-conversation__attention", "data-kind": attention.kind, children: [attention.kind === "approval" ? "An explicit decision is required. Waiting never grants permission." : attention.importance === "essential" ? "Your answer is required. I will keep waiting." : "Your input is welcome.", attention.kind === "question" && attention.importance === "clarification" ? _jsxs18(_Fragment8, { children: [" ", attention.deadline && Number.isFinite(Date.parse(attention.deadline)) ? _jsxs18(_Fragment8, { children: ["Answer by ", _jsx22("time", { dateTime: attention.deadline, children: new Date(attention.deadline).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) }), ". "] }) : null, attention.fallback ? `Without an answer: ${attention.fallback}` : ""] }) : null] }) : null, hasRequest ? _jsx22("div", { className: "pc-avatar-conversation__request", children: props.interaction }) : null, _jsxs18("div", { ref: liveArea, className: "pc-avatar-conversation__live", "aria-live": attended ? "off" : "polite", tabIndex: -1, children: [line ? _jsx22(Expandable, { className: "pc-avatar-conversation__line", open: Boolean(held), onOpen: hold, children: _jsx22(ContentCard, { ...card, message: line }) }, line.id || line.content) : null, line && lineSpeech ? _jsx22("button", { type: "button", className: "pc-chat-icon-btn", "aria-label": lineSpeech.title, title: lineSpeech.title, onClick: () => props.messageProps?.onSpeakToggle?.(line), children: _jsx22(Icon11, { name: lineSpeech.icon, size: 22, className: lineSpeech.spinning ? "pc-chat-speak-spinner" : void 0 }, lineSpeech.icon) }) : null, held ? _jsxs18("div", { ref: lineActions, className: "pc-avatar-conversation__line-actions", children: [held.kind === "public_update" ? _jsx22("button", { type: "button", "aria-pressed": replying, onClick: reply, children: "Reply to this" }) : null, _jsx22("button", { type: "button", onClick: latest, children: "Latest" })] }) : null] }), live.answers.length ? _jsx22("div", { className: "pc-avatar-conversation__answer", "aria-live": attended ? "off" : "polite", "data-attention": attention?.kind === "completion" ? "completion" : void 0, children: live.answers.map((answer) => _jsx22(ChatMessageCard, { ...answerProps, message: answer }, answer.id || answer.content)) }) : null, !hasRequest ? props.interaction : null, _jsxs18("div", { className: "pc-avatar-conversation__actions", children: [findings.length ? _jsx22("button", { ref: toggle, type: "button", className: "pc-avatar-conversation__findings-toggle", "aria-expanded": findingsOpen, onClick: () => findingsOpen ? closeFindings() : openFindings(), children: "Findings" }) : null, props.voiceControl ? _jsx22("span", { onPointerDownCapture: interrupt, onKeyDownCapture: (event) => {
+  }, children: [_jsxs18("div", { className: "pc-avatar-conversation__presence", children: [_jsx22("div", { className: "pc-avatar-conversation__scene", children: props.avatar }), _jsx22("p", { className: "pc-avatar-conversation__status", role: "status", children: labels[state] })] }), findings.length ? _jsxs18("aside", { className: "pc-avatar-conversation__findings", "aria-label": "Findings", children: [_jsxs18("div", { className: "pc-avatar-conversation__findings-head", children: [_jsx22("h2", { children: "Findings" }), _jsx22("button", { ref: closeButton, type: "button", className: "pc-avatar-conversation__findings-close", onClick: closeFindings, children: "Close" })] }), _jsx22("ol", { children: findings.map((finding) => _jsx22("li", { children: _jsx22(FindingCard, { ...card, finding, onOpen: interrupt }) }, finding.key)) })] }) : null, attention && attention.kind !== "completion" && !hasRequest ? _jsxs18("p", { className: "pc-avatar-conversation__attention", "data-kind": attention.kind, children: [attention.kind === "approval" ? "An explicit decision is required. Waiting never grants permission." : attention.importance === "essential" ? "Your answer is required. I will keep waiting." : "Your input is welcome.", attention.kind === "question" && attention.importance === "clarification" ? _jsxs18(_Fragment8, { children: [" ", attention.deadline && Number.isFinite(Date.parse(attention.deadline)) ? _jsxs18(_Fragment8, { children: ["Answer by ", _jsx22("time", { dateTime: attention.deadline, children: new Date(attention.deadline).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) }), ". "] }) : null, attention.fallback ? `Without an answer: ${attention.fallback}` : ""] }) : null] }) : null, hasRequest ? _jsx22("div", { className: "pc-avatar-conversation__request", children: props.interaction }) : null, _jsxs18("div", { ref: liveArea, className: "pc-avatar-conversation__live", "aria-live": attended ? "off" : "polite", tabIndex: -1, children: [line ? _jsx22(Expandable, { className: "pc-avatar-conversation__line", open: Boolean(held), onOpen: hold, children: _jsx22(ContentCard, { ...card, message: line }) }, line.id || line.content) : null, line && lineSpeech ? _jsx22("button", { type: "button", className: "pc-chat-icon-btn", "aria-label": lineSpeech.title, title: lineSpeech.title, onClick: () => props.messageProps?.onSpeakToggle?.(line), children: _jsx22(Icon12, { name: lineSpeech.icon, size: 22, className: lineSpeech.spinning ? "pc-chat-speak-spinner" : void 0 }, lineSpeech.icon) }) : null, held ? _jsxs18("div", { ref: lineActions, className: "pc-avatar-conversation__line-actions", children: [held.kind === "public_update" ? _jsx22("button", { type: "button", "aria-pressed": replying, onClick: reply, children: "Reply to this" }) : null, _jsx22("button", { type: "button", onClick: latest, children: "Latest" })] }) : null] }), live.answers.length ? _jsx22("div", { className: "pc-avatar-conversation__answer", "aria-live": attended ? "off" : "polite", "data-attention": attention?.kind === "completion" ? "completion" : void 0, children: live.answers.map((answer) => _jsx22(ChatMessageCard, { ...answerProps, message: answer }, answer.id || answer.content)) }) : null, !hasRequest ? props.interaction : null, _jsxs18("div", { className: "pc-avatar-conversation__actions", children: [findings.length ? _jsx22("button", { ref: toggle, type: "button", className: "pc-avatar-conversation__findings-toggle", "aria-expanded": findingsOpen, onClick: () => findingsOpen ? closeFindings() : openFindings(), children: "Findings" }) : null, props.voiceControl ? _jsx22("span", { onPointerDownCapture: interrupt, onKeyDownCapture: (event) => {
     if (event.key === "Enter" || event.key === " ")
       interrupt();
   }, children: props.voiceControl }) : null, props.playbackControl] })] });
@@ -4613,7 +4772,7 @@ function WorkflowChat(props) {
     "pc-workflow-chat__dropzone",
     drag.over ? "is-over" : "",
     disabled ? "is-disabled" : ""
-  ].filter(Boolean).join(" "), "aria-hidden": "true", children: [_jsx23("span", { className: "pc-workflow-chat__dropzone-icon", children: _jsx23(Icon12, { name: "paperclip", size: 18 }) }), _jsxs19("span", { className: "pc-workflow-chat__dropzone-text", children: [_jsx23("strong", { children: disabled ? "Attachments are unavailable right now" : dropZoneLabel(drag.count) }), disabled ? null : _jsx23("span", { children: drag.over ? "Release to upload to this conversation" : "Drop anywhere on the conversation" })] })] }) : null;
+  ].filter(Boolean).join(" "), "aria-hidden": "true", children: [_jsx23("span", { className: "pc-workflow-chat__dropzone-icon", children: _jsx23(Icon13, { name: "paperclip", size: 18 }) }), _jsxs19("span", { className: "pc-workflow-chat__dropzone-text", children: [_jsx23("strong", { children: disabled ? "Attachments are unavailable right now" : dropZoneLabel(drag.count) }), disabled ? null : _jsx23("span", { children: drag.over ? "Release to upload to this conversation" : "Drop anywhere on the conversation" })] })] }) : null;
   const liveMessage = drag ? disabled ? "Attachments are unavailable right now" : dropZoneLabel(drag.count) : announcement;
   const submitSteer = async (draft) => {
     if (!steer)
@@ -4767,14 +4926,14 @@ function WorkflowChat(props) {
     if (typeof window !== "undefined")
       window.setTimeout(() => mountedRef.current && setCopyState("idle"), 1200);
   };
-  const toolbarRow = toolbar ? _jsxs19("div", { className: "pc-workflow-chat__toolbar", role: "toolbar", "aria-label": "Conversation actions", children: [toolbar.onNewSession ? _jsxs19("button", { type: "button", className: "pc-workflow-chat__icon-button", "data-toolbar": "new", disabled, onClick: () => void runToolbar(toolbar.onNewSession), children: [_jsx23(Icon12, { name: "plus", size: 14 }), _jsx23("span", { children: "New chat" })] }) : null, toolbar.onClear ? _jsxs19("button", { type: "button", className: "pc-workflow-chat__icon-button", "data-toolbar": "clear", disabled, onClick: () => void runToolbar(toolbar.onClear), children: [_jsx23(Icon12, { name: "trash", size: 14 }), _jsx23("span", { children: "Clear" })] }) : null, toolbar.copyTranscript ? _jsxs19("button", { type: "button", className: "pc-workflow-chat__icon-button", "data-toolbar": "copy", onClick: () => void copyTranscript(), children: [_jsx23(Icon12, { name: copyState === "copied" ? "check" : "copy", size: 14 }), _jsx23("span", { children: copyState === "copied" ? "Copied" : copyState === "failed" ? "Copy failed" : "Copy" })] }) : null, toolbar.exportTranscript ? _jsxs19("button", { type: "button", className: "pc-workflow-chat__icon-button", "data-toolbar": "export", onClick: () => {
+  const toolbarRow = toolbar ? _jsxs19("div", { className: "pc-workflow-chat__toolbar", role: "toolbar", "aria-label": "Conversation actions", children: [toolbar.onNewSession ? _jsxs19("button", { type: "button", className: "pc-workflow-chat__icon-button", "data-toolbar": "new", disabled, onClick: () => void runToolbar(toolbar.onNewSession), children: [_jsx23(Icon13, { name: "plus", size: 14 }), _jsx23("span", { children: "New chat" })] }) : null, toolbar.onClear ? _jsxs19("button", { type: "button", className: "pc-workflow-chat__icon-button", "data-toolbar": "clear", disabled, onClick: () => void runToolbar(toolbar.onClear), children: [_jsx23(Icon13, { name: "trash", size: 14 }), _jsx23("span", { children: "Clear" })] }) : null, toolbar.copyTranscript ? _jsxs19("button", { type: "button", className: "pc-workflow-chat__icon-button", "data-toolbar": "copy", onClick: () => void copyTranscript(), children: [_jsx23(Icon13, { name: copyState === "copied" ? "check" : "copy", size: 14 }), _jsx23("span", { children: copyState === "copied" ? "Copied" : copyState === "failed" ? "Copy failed" : "Copy" })] }) : null, toolbar.exportTranscript ? _jsxs19("button", { type: "button", className: "pc-workflow-chat__icon-button", "data-toolbar": "export", onClick: () => {
     const spec = toolbar.exportTranscript;
     downloadTextFile({
       filename: spec.filename,
       text: transcriptMarkdown(spec.heading),
       mime: "text/markdown;charset=utf-8"
     });
-  }, children: [_jsx23(Icon12, { name: "download", size: 14 }), _jsx23("span", { children: "Export" })] }) : null] }) : null;
+  }, children: [_jsx23(Icon13, { name: "download", size: 14 }), _jsx23("span", { children: "Export" })] }) : null] }) : null;
   const steerLabel = props.avatarConversation ? "Send" : activeSteerMode === "queue" ? "Queue" : "Steer";
   const steerNote = steerStatus ? props.avatarConversation ? "Sent. Your message is available to the assistant." : steerStatus.mode === "queue" ? `Queued for the next turn${typeof steerStatus.seq === "number" ? ` (seq ${steerStatus.seq})` : ""}.` : `${steerStatus.duplicate ? "Already queued" : "Queued"}${typeof steerStatus.seq === "number" ? ` (seq ${steerStatus.seq})` : ""}. ${steer?.parked ? "The run is waiting: your guidance delivers at its next wake (steers do not wake runs)." : "Delivers at the run's next loop boundary."}` : "";
   return _jsxs19("section", { ref: sectionRef, className: [
@@ -4789,13 +4948,13 @@ function WorkflowChat(props) {
     ...props.messageProps,
     ...props.messageProps?.renderFooter ? { renderFooter: (m) => props.messageProps.renderFooter(props.messages.find((original) => original === m || original.id && original.id === m.id) || m) } : {},
     ...props.renderMarkdown ? { renderMarkdown: props.renderMarkdown } : {}
-  }, attended: Boolean(props.draft.trim()), interactionId: props.interaction ? `${props.interaction.kind}:${props.interaction.id}` : "", interaction: _jsxs19(_Fragment9, { children: [props.interaction ? _jsx23(WorkflowInteractionPanel, { interaction: props.interaction, disabled, variant: "conversation", onReviewTechnical: props.avatarConversation.onTechnicalView }) : null, blocked ? _jsx23("div", { className: "pc-workflow-chat__blocked", role: "status", children: props.blockedNotice }) : null] }) }) : _jsx23(ChatThread, { messages: transcript.messages, empty: props.emptyState, autoScroll: true, messageProps: {
+  }, attended: Boolean(props.draft.trim()), interactionId: props.interaction ? `${props.interaction.kind}:${props.interaction.id}` : "", interaction: _jsxs19(_Fragment9, { children: [props.interaction ? _jsx23(WorkflowInteractionPanel, { interaction: props.interaction, disabled, variant: "conversation", onReviewTechnical: props.avatarConversation.onTechnicalView }) : null, blocked ? _jsx23("div", { className: "pc-workflow-chat__blocked", role: "status", children: props.blockedNotice }) : null] }) }) : _jsx23(ChatThread, { messages: transcript.messages, empty: props.emptyState, autoScroll: true, openAt: props.openAt, ...props.earlier ? { earlier: props.earlier } : {}, messageProps: {
     ...props.messageProps,
     ...props.messageProps?.renderFooter ? {
       renderFooter: (m) => props.messageProps.renderFooter(props.messages.find((original) => original === m || original.id && original.id === m.id) || m)
     } : {},
     ...props.renderMarkdown ? { renderMarkdown: props.renderMarkdown } : {}
-  }, after: _jsxs19(_Fragment9, { children: [props.working && !props.interaction ? _jsx23("div", { className: "pc-chat-working", children: _jsx23(WorkingDots, { label: props.workingLabel || "Working" }) }) : null, props.interaction ? _jsx23(WorkflowInteractionPanel, { interaction: props.interaction, disabled }) : null, blocked ? _jsx23("div", { className: "pc-workflow-chat__blocked", role: "status", children: props.blockedNotice }) : null] }), afterKey: `${props.interaction ? `${props.interaction.kind}:${props.interaction.id}` : ""}:${blocked ? "blocked" : ""}:${props.working && !props.interaction ? "working" : ""}` })] }, props.attachmentScope) }), error ? _jsxs19("div", { className: "pc-workflow-chat__error", role: "alert", children: [_jsxs19("span", { children: ["Could not", " ", error.action === "send" ? "send this message" : error.action === "steer" ? props.avatarConversation ? "send this message" : activeSteerMode === "queue" ? "queue this message" : "steer the run" : error.action === "attach" ? "attach a file" : error.action === "toolbar" ? "complete that action" : "stop the run", ": ", error.message] }), error.action !== "toolbar" ? _jsx23("button", { type: "button", onClick: retry, disabled, children: "Try again" }) : null] }) : null, _jsxs19("div", { className: "pc-workflow-chat__composer", children: [_jsx23(ChatComposer, { variant: props.composerVariant, value: props.draft, onChange: (draft) => {
+  }, after: _jsxs19(_Fragment9, { children: [props.working && !props.interaction ? _jsx23("div", { className: "pc-chat-working", children: _jsx23(WorkingDots, { label: props.workingLabel || "Working" }) }) : null, props.interaction ? _jsx23(WorkflowInteractionPanel, { interaction: props.interaction, disabled }) : null, blocked ? _jsx23("div", { className: "pc-workflow-chat__blocked", role: "status", children: props.blockedNotice }) : null] }), afterKey: `${props.interaction ? `${props.interaction.kind}:${props.interaction.id}` : ""}:${blocked ? "blocked" : ""}:${props.working && !props.interaction ? "working" : ""}` })] }, props.attachmentScope) }), error ? _jsxs19("div", { className: "pc-workflow-chat__error", role: "alert", children: [_jsxs19("span", { children: ["Could not", " ", error.action === "send" ? "send this message" : error.action === "steer" ? props.avatarConversation ? "send this message" : activeSteerMode === "queue" ? "queue this message" : "steer the run" : error.action === "attach" ? "attach a file" : error.action === "toolbar" ? "complete that action" : "stop the run", ": ", error.message] }), error.action !== "toolbar" ? _jsx23("button", { type: "button", onClick: retry, disabled, children: "Try again" }) : null] }) : null, props.composer === false ? null : _jsxs19("div", { className: "pc-workflow-chat__composer", children: [_jsx23(ChatComposer, { variant: props.composerVariant, value: props.draft, onChange: (draft) => {
     if (props.avatarConversation)
       props.avatarConversation.onInterruptSpeech?.();
     props.onDraftChange(draft);
@@ -4807,7 +4966,7 @@ function WorkflowChat(props) {
     mentionSessionKey: props.mentionSessionKey,
     mentionsUnavailable: props.mentionsUnavailable,
     mentionStatus: props.mentionStatus
-  } : {}, placeholder: props.placeholder || "Send a message", ariaLabel: "Message", disabled, busy: composerBusyNow, stop: props.onCancel && props.composerVariant !== "legacy" ? { active: stopActive, stopping: cancelPending || stopping, onStop: () => void cancel() } : void 0, sendLabel: steering ? steerLabel : props.sendLabel, busyLabel: steering ? props.avatarConversation ? "Sending\u2026" : activeSteerMode === "queue" ? "Queueing\u2026" : "Steering\u2026" : props.busyLabel, rows: 2, onAttach: props.onAttach ? () => void attach() : void 0, attachLabel: "Attach file", attachPending, leading: props.attachments || attachmentItems.length ? _jsxs19("div", { className: "pc-workflow-chat__attachments", children: [attachmentItems.length ? _jsx23(ComposerAttachmentChips, { items: attachmentItems, onRemove: props.onRemoveAttachment, onRetry: props.onRetryAttachment, disabled }) : null, props.attachments] }) : null, overlay: dropZone, onPaste: acceptsFiles ? onPaste : void 0, actions: _jsxs19(_Fragment9, { children: [props.composerExtras, steering && steerModes.length > 1 ? _jsx23("span", { className: "pc-workflow-chat__steer-modes", role: "group", "aria-label": "While the run is busy", children: steerModes.map((mode) => _jsx23("button", { type: "button", className: "pc-workflow-chat__steer-mode", "data-steer-mode": mode, "aria-pressed": activeSteerMode === mode, disabled: disabled || sendPending, onClick: () => setSteerMode(mode), children: mode === "queue" ? "Queue next turn" : "Guide this run" }, mode)) }) : null] }), trailingActions: props.composerTrailingActions || props.composerVariant === "legacy" && sending && props.onCancel ? _jsxs19(_Fragment9, { children: [props.composerTrailingActions, props.composerVariant === "legacy" && sending && props.onCancel ? _jsxs19("button", { type: "button", className: "pc-workflow-chat__stop", disabled: disabled || cancelPending || stopping, onClick: () => void cancel(), children: [_jsx23(Icon12, { name: "x", size: 14 }), _jsx23("span", { children: cancelPending || stopping ? "Stopping\u2026" : "Stop" })] }) : null] }) : void 0 }), steer ? _jsx23("div", { className: "pc-workflow-chat__steer-status", role: "status", "aria-live": "polite", children: steerNote }) : null, acceptsFiles ? _jsx23("div", { className: "pc-sr-only", role: "status", "aria-live": "polite", children: liveMessage }) : null] }), props.footer ? _jsx23("footer", { className: "pc-workflow-chat__footer", children: props.footer }) : null] });
+  } : {}, placeholder: props.placeholder || "Send a message", ariaLabel: "Message", disabled, busy: composerBusyNow, stop: props.onCancel && props.composerVariant !== "legacy" ? { active: stopActive, stopping: cancelPending || stopping, onStop: () => void cancel() } : void 0, sendLabel: steering ? steerLabel : props.sendLabel, busyLabel: steering ? props.avatarConversation ? "Sending\u2026" : activeSteerMode === "queue" ? "Queueing\u2026" : "Steering\u2026" : props.busyLabel, rows: 2, onAttach: props.onAttach ? () => void attach() : void 0, attachLabel: "Attach file", attachPending, leading: props.attachments || attachmentItems.length ? _jsxs19("div", { className: "pc-workflow-chat__attachments", children: [attachmentItems.length ? _jsx23(ComposerAttachmentChips, { items: attachmentItems, onRemove: props.onRemoveAttachment, onRetry: props.onRetryAttachment, disabled }) : null, props.attachments] }) : null, overlay: dropZone, onPaste: acceptsFiles ? onPaste : void 0, actions: _jsxs19(_Fragment9, { children: [props.composerExtras, steering && steerModes.length > 1 ? _jsx23("span", { className: "pc-workflow-chat__steer-modes", role: "group", "aria-label": "While the run is busy", children: steerModes.map((mode) => _jsx23("button", { type: "button", className: "pc-workflow-chat__steer-mode", "data-steer-mode": mode, "aria-pressed": activeSteerMode === mode, disabled: disabled || sendPending, onClick: () => setSteerMode(mode), children: mode === "queue" ? "Queue next turn" : "Guide this run" }, mode)) }) : null] }), trailingActions: props.composerTrailingActions || props.composerVariant === "legacy" && sending && props.onCancel ? _jsxs19(_Fragment9, { children: [props.composerTrailingActions, props.composerVariant === "legacy" && sending && props.onCancel ? _jsxs19("button", { type: "button", className: "pc-workflow-chat__stop", disabled: disabled || cancelPending || stopping, onClick: () => void cancel(), children: [_jsx23(Icon13, { name: "x", size: 14 }), _jsx23("span", { children: cancelPending || stopping ? "Stopping\u2026" : "Stop" })] }) : null] }) : void 0 }), steer ? _jsx23("div", { className: "pc-workflow-chat__steer-status", role: "status", "aria-live": "polite", children: steerNote }) : null, acceptsFiles ? _jsx23("div", { className: "pc-sr-only", role: "status", "aria-live": "polite", children: liveMessage }) : null] }), props.footer ? _jsx23("footer", { className: "pc-workflow-chat__footer", children: props.footer }) : null] });
 }
 
 // dist/use_workflow_session.js

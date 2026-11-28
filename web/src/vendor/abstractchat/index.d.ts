@@ -15,7 +15,7 @@ export { ChatNoticeBadges, type ChatNoticeBadgesProps } from "./chat_notice_badg
 export { READ_ALOUD_INITIAL, readAloudPhase, readAloudStep } from "./read_aloud.js";
 export type { ReadAloudInput, ReadAloudPhase, ReadAloudReply, ReadAloudState } from "./read_aloud.js";
 export { formatMessageStamp, messageStampTitle, messageStampIso, localDayKey, useLocalDay } from "./message_footer.js";
-export { ChatThread } from "./chat_thread.js";
+export { ChatThread, CHAT_JUMP_HIDE_MS, CHAT_JUMP_WORDS, chatJumpLift, type ChatThreadProps } from "./chat_thread.js";
 export { WorkingDots } from "./working_dots.js";
 export { ToolActivity, ToolActivityGroup, toolArguments, toolPreview } from "./tool_activity.js";
 export { ToolSandboxLine, toolSandbox, sandboxEvidence, type ToolSandbox, type ToolSandboxRow } from "./sandbox_line.js";
@@ -39,7 +39,9 @@ export { chatToMarkdown, copyText, downloadTextFile, tryParseJson } from "./util
 export { workflowEvidence, foldWorkflowTools, historyRecords, type WorkflowStatistics, type WorkflowToolActivity, type WorkflowModelCall, type WorkflowSpeculation } from "./workflow_evidence.js";
 export { formatDuration, statDetail, StatDetailPanel, type StatDetail, type StatDetailKind, type StatDetailSection } from "./stat_detail.js";
 export { ScheduleThisAction, FromAutomationBadge, fromAutomationText, type ScheduleSeed, type ScheduleThisActionProps, type FromAutomationBadgeProps, } from "./automation_badges.js";
-export { AUTOMATION_TURN_TITLES, AutomationPanelWithMarkdown, automationRenderers, renderAutomationText, renderAutomationTurn, type AutomationPanelWithMarkdownProps, } from "./automation_markdown.js";
+export { AUTOMATION_TURN_TITLES, AutomationPanelWithMarkdown, AutomationTurnCard, automationRenderers, automationTurnMessage, renderAutomationText, renderAutomationTurn, runInputFiles, type AutomationPanelWithMarkdownProps, } from "./automation_markdown.js";
+export { AutomationChat, AUTOMATION_NOTE_KIND, automationAnswerMessageId, automationAskedWait, automationChatMessages, automationTaskMessageId, automationWaitInteraction, type AutomationChatProps, type AutomationRunInputs, } from "./automation_chat.js";
+export { RunContextBody, RunContextDialog, carriedMessage, runContextSummarySentence, runContextView, type CarriedMessage, type RunContextData, type RunContextReader, type RunContextState, type RunContextSummary, type RunContextTarget, } from "./run_context.js";
 export { presentInteraction, type InteractionController, type PresentInteractionOptions } from "./present_interaction.js";
 export { WorkspaceBrowser, WorkspaceBrowserView, deliverBlob, openGatewayResource, formatBytes, gatewayResponseError, listWorkspaceFolder, loadRunWorkspace, loadWorkspaceView, parseWorkspaceListing, readWorkspaceFile, sortWorkspaceEntries, tabOpenPlan, workspaceContentUrl, workspaceCrumbs, workspaceFilesUrl, workspaceHiddenNote, workspaceInfoUrl, workspaceParent, workspaceShortName, workspaceCanOpenFolder, type GatewayFetch, type RunWorkspace, type WorkspaceBrowserProps, type WorkspaceBrowserViewProps, type WorkspaceEntry, type WorkspaceListing, } from "./workspace_browser.js";
 export { FileViewer, filePreviewViewerProps, partialPreviewNote, readBoundedText, responseTotal, safeMarkdownImages, useWorkspaceFilePreview, PREVIEW_TEXT_LIMIT, PREVIEW_LIMIT_LABEL, PREVIEW_BLOB_LIMIT, type BoundedText, type FilePreviewEntry, type FilePreviewState, type FileViewerProps, } from "./file_viewer.js";
@@ -59,6 +61,7 @@ export type { SessionPolicyStatus, SessionToolPolicyScope } from "./workflow_run
 export { applyDelta, parseCursorToken, SseParser, ReplayViewFold, createReplayViewTransport, ReplayViewUnavailableError, REPLAY_VIEW_VERSION, REPLAY_SCALAR_KEYS, REPLAY_LIST_KEYS, compareReplayOrder, type ReplayView, type ReplayViewDelta, type ReplayViewCursor, type ReplayViewRun, type ReplayViewMessage, type ReplayViewActivity, type ReplayViewToolCall, type ReplayViewInteraction, type ReplayViewTransport, type ReplaySessionTurn, REPLAY_SESSION_TURN_LIMIT, type ReplayViewFetch, type ReplayViewRead, type ReplayViewStreamOptions, type ReplayViewHttpError, type ReplayFoldOutcome, type SseFrame, } from "./replay_view.js";
 export { TextLinks, textLinks } from "./text_links.js";
 export { messageArtifactRefs, submittedArtifacts, outputArtifacts, artifactIsPicture, type MessageArtifact } from "./message_artifacts.js";
+export { internalArtifactMetadata } from "./artifact_provenance.js";
 export { AvatarConversation, type AvatarConversationOptions, type AvatarConversationProps } from "./avatar_conversation.js";
 export { DEFAULT_CONVERSATION_CUES, conversationFindings, conversationLive, conversationMessages, conversationSnapshot, conversationState, conversationCueStep, publicUpdate, type AvatarConversationState, type ConversationFinding, type ConversationLive, type ConversationAttention, type ConversationCue, type ConversationCuePreferences, type ConversationCueCursor, type PublicUpdate } from "./conversation_model.js";
 export { useAvatarConversationPreferences, playConversationCue } from "./conversation_preferences.js";

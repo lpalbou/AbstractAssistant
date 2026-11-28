@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { normalizeToolCatalog, trustAfterApproveAll } from "@abstractframework/ui-kit";
+import { automationToolModes, normalizeToolCatalog, trustAfterApproveAll } from "@abstractframework/ui-kit";
 
-import { allowedByApproveAll, automationToolModes, automationTrust, setAutomationTrust, trustedAutomations } from "./automation_tools";
+import { allowedByApproveAll, automationTrust, setAutomationTrust, trustedAutomations } from "./automation_tools";
 
 const catalog = normalizeToolCatalog({
   items: [
@@ -13,27 +13,16 @@ const catalog = normalizeToolCatalog({
   ],
 });
 
-const definition = (runtime: Record<string, unknown>, tools?: string[]) => ({ target: { input_data: { prompt: "x", ...(tools ? { tools } : {}), _runtime: runtime } } });
-
-describe("an automation's tools, from its definition (the watch's mode for an automation)", () => {
-  it("its policy says Auto or Ask; a tool not offered is Off; the rest as the gateway asks", () => {
-    const modes = automationToolModes(catalog, definition({ allowed_tools: ["web_search", "fetch_url", "read_file"], tool_policy: { auto_approve_tools: ["fetch_url"], require_approval_tools: ["web_search"] } }));
-    expect(modes).toEqual({ web_search: "ask", fetch_url: "auto", write_file: "off", send_email: "off", read_file: "auto" });
-  });
-
-  it("the definition's policy wins over an older run-input one", () => {
-    const modes = automationToolModes(catalog, { policy: { tool_policy: { auto_approve_tools: ["write_file"], require_approval_tools: [] } },
-      target: { input_data: { _runtime: { tool_policy: { require_approval_tools: ["write_file"] } } } } });
-    expect(modes.write_file).toBe("auto");
-  });
-
-  it("no tools written: the workflow's own, as the gateway asks", () => {
-    expect(automationToolModes(catalog, { target: { input_data: { prompt: "x" } } }).write_file).toBe("ask");
-  });
-});
+// The kit's reader (`automationToolModes`) is the one this app uses for an automation's tools; an
+// automation that asks before each tool, with its tool list.
+const definition = (tools: string[]) => ({ target: { input_data: { prompt: "x", tools, _runtime: { allowed_tools: tools } } }, policy: { tool_approval: "ask" as const } });
 
 describe("Allowed for its runs", () => {
-  const modes = automationToolModes(catalog, definition({ allowed_tools: ["web_search", "fetch_url", "write_file", "send_email", "read_file"] }));
+  const modes = automationToolModes(catalog, definition(["web_search", "fetch_url", "write_file", "send_email", "read_file"]));
+
+  it("reads the automation's tools through the kit: Ask before each, a tool not in its list Off", () => {
+    expect(automationToolModes(catalog, definition(["web_search"]))).toEqual({ web_search: "ask", fetch_url: "off", write_file: "off", send_email: "off", read_file: "off" });
+  });
 
   it("Approve all on one call allows the tools on Ask up to its risk, never a send to other people", () => {
     const trust = trustAfterApproveAll(catalog, modes, ["web_search"]);

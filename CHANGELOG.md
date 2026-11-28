@@ -5,6 +5,40 @@ changed for users and contributors; design history lives in `docs/adr/` and `doc
 
 ## [Unreleased]
 
+### Added
+
+- **Choose the model an automation runs on.** Edit → How now has Provider, Model, and Reasoning &
+  speed (reasoning level and MTP depth), the same lists and labels as Settings. The first choice,
+  "Workflow / Gateway default", names the model it resolves to today. A saved model the gateway no
+  longer lists reads "(not listed)" with a warning. Nothing changes until you press Save, and a
+  provider without a model is refused with one sentence. The automation's ⋯ menu shows its model.
+- **Run an automation at a given time.** Edit → When now changes an interval ("every 8 hours") into
+  a daily, weekly or monthly time ("every day at 08:00") and back. The automation keeps its time zone
+  and its limits; its next run is the next time on the new schedule.
+- **Failed automations have their own group.** In the Automations list, automations that stopped sit
+  under **Failed · N**, between the list and Paused, open by default. Fold it to hide them. Whether
+  Failed, Paused and Archived are open is remembered the next time you open the app.
+- **Turn a stopped automation back on.** A failed automation can be edited, archived, and turned back
+  on with its **Active** switch or its **Restart** button. Its view says "This automation hit a problem
+  and has not restarted by itself. You can restart it now." and, on its own line, what the gateway says
+  happened ("It stopped on 7 Nov while starting run #38."), with **Restart** beside them; it says "Back
+  on. Next run: …" once the gateway has it running again. One that cannot be restarted shows only the
+  gateway's sentence, without the button. A paused automation shows the gateway's reason for the pause too. When its workflow is no
+  longer installed, Edit marks it "(not installed)" and asks you to choose another one before saving.
+- **See what a running automation is doing.** The run in progress shows one line under its
+  "Running" badge: how long it has been running, what it is doing ("Search the web for AI news"),
+  and how many steps it has done. It refreshes every 3 seconds while you look at it. It needs
+  AbstractGateway with the live line; an older gateway shows "Running" as before.
+
+### Changed
+
+- **An automation opens at the start of its newest run**, not at the bottom of its last answer. A
+  run waiting for you, or a result you have not seen, still comes first. A later refresh never moves
+  the view, and "Load older runs" keeps what you are reading in place.
+- **Edit no longer closes silently on an emptied task.** Clearing the task (or the title) and pressing
+  Save now says "Task is required." (or "Title is required.") and keeps the sheet open.
+- In the Automations list, the Failed, Paused and Archived rows show whether they are open or folded.
+
 ## [0.19.1] - 2026-11-18
 
 A picture the assistant generated now shows on its answer when you reopen the conversation.

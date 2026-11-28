@@ -6,6 +6,42 @@ in the repository [CHANGELOG](../CHANGELOG.md). Release tags for this package ar
 
 ## [Unreleased]
 
+Needs the unpublished `@abstractframework/ui-kit` 0.9.31 and `@abstractframework/panel-chat` 0.9.16
+(installed locally from packs; `package.json` still asks for the published ^0.9.28 / ^0.9.14, which
+do not have these pieces) and an AbstractGateway with the failed-automation change (the `failed`
+section and count, `failed_reason`, `flow_missing`, resume of a failed automation, and the live line
+`summary.current_occurrence.live` on `GET /automations/{id}`). The `src/vendor` snapshots
+(`abstractchat`, `abstractsessions`, `abstractdocs`) are re-synced from those kit builds.
+
+### Changed
+
+- **Edit an automation fully.** The Edit page is the shared Edit form of AbstractUIC (the same one
+  the Observer uses): what it does (title, task, flow), its model, its schedule (repeat, daily,
+  weekly, monthly), memory, tools (run without asking, ask before each, or choose per tool) and
+  where results go. Above it, the **Active** switch pauses or resumes the automation; on an
+  automation that stopped, it is off and turns it back on. A title that is the task still follows
+  the task while you do not edit the title. Save sends only what you changed; leaving with changes
+  asks once, "Discard your changes?".
+- **Failed automations have their own fold.** The list shows **Failed · N** between your automations
+  and **Paused · N**, open until you fold it; this browser remembers whether Failed and Paused are
+  open. An automation whose last run failed but which still runs stays in the main list.
+- **An automation reads like a chat.** Its page is the shared header card of AbstractUIC (title and
+  state, Active, Run now, Edit, Details, Archive, and its settings as chips that open the Edit page),
+  then its runs as a conversation (the shared `AutomationChat` of panel-chat, as in the Observer):
+  each run's task is your message and its answer the Assistant's, with read aloud, Context, "Load
+  earlier", and buttons to jump to the beginning or the latest. It opens at the first answer you
+  have not seen, else the newest run, and does not jump while it refreshes. A run's tool request
+  (with Approve all) and a run waiting for an answer stay under the thread.
+- **A run in progress says what it is doing**: under its "Working…" message, how long it has been
+  running, what it does now ("Search the web for AI news") and how many steps it has done.
+- **A failed automation says what happened**: "This automation hit a problem. It restarts by
+  itself; you can also restart it now.", then the gateway's own sentence about what happened ("It
+  stopped on 7 Nov while starting run #38.") on its own line (only the gateway's sentence when it
+  cannot be restarted), and its page has the **Active** switch to turn it back on. Its header reads "Failed", not "Ended" (a completed automation still
+  reads "Ended"). Edit is offered when the gateway allows it. A refused save says the gateway's
+  reason; "Changed elsewhere meanwhile" is only for an edit made elsewhere. A paused automation
+  shows why it was paused when the gateway says.
+
 ## [0.2.2] - 2026-11-18
 
 Built on `@abstractframework/panel-chat` 0.9.15 from npm; the vendored snapshots

@@ -523,10 +523,14 @@ def follow_run_view(
     on_online: Optional[Callable[[], None]] = None,
     max_transient_failures: int = 5,
     stream_idle_s: float = 30.0,
+    on_host: Optional[Callable[[bool], None]] = None,
 ) -> ViewFold:
     """Follow one run tree's view until the gateway says `done` (or `should_stop`).
 
-    `on_view(view)` runs after every change of the copy, the first GET included. A reconnect
+    `on_view(view)` runs after every change of the copy, the first GET included. `on_host(paused)`
+    runs when the gateway-wide pause changes (`event: host`; gateways from before that signal
+    never send it): a stream opens with the pause said again when it is still on, so a
+    reconnect first reads as "not paused". A reconnect
     sends the copy's cursor as `Last-Event-ID`: the gateway answers with nothing, one delta, or
     the whole view, so nothing is skipped or folded twice. Consecutive transport failures are
     counted until a stream connects again; a stream that ends without `done` (a proxy closing
@@ -545,16 +549,28 @@ def follow_run_view(
             except Exception:
                 return False
 
-    state = {"failures": 0, "offline": False, "done": False, "quiet": 0}
+    state = {"failures": 0, "offline": False, "done": False, "quiet": 0, "host_paused": False}
+
+    def _host(paused: bool) -> None:
+        if paused != state["host_paused"]:
+            state["host_paused"] = paused
+            if on_host:
+                on_host(paused)
 
     def _opened() -> None:
         state["failures"] = 0
+        # The gateway says `host` on open only while paused: a pause lifted while this client
+        # was reconnecting is never said, so a new stream starts from "not paused".
+        _host(False)
         if state["offline"]:
             state["offline"] = False
             if on_online:
                 on_online()
 
     def _frame(event: str, _id: str, data: Dict[str, Any]) -> Optional[bool]:
+        if event == "host":
+            _host(bool(data.get("paused")))
+            return None
         state["quiet"] = 0
         if event == "done":
             state["done"] = True
@@ -780,10 +796,13 @@ def follow_run(
     on_online: Optional[Callable[[], None]] = None,
     on_live: Optional[Callable[[Dict[str, Any]], None]] = None,
     on_mode: Optional[Callable[[str], None]] = None,
+    on_host: Optional[Callable[[bool], None]] = None,
 ) -> ViewFold:
     """Follow a run tree until it is done: the gateway's replay view when it serves one
     (`supports_replay_view`), else the same view folded here from its ledger. `on_mode("view"
-    | "local")` says which, before anything renders. `on_live` gets the live reply text."""
+    | "local")` says which, before anything renders. `on_live` gets the live reply text.
+    `on_host(paused)` gets the gateway-wide pause from the view stream (`follow_run_view`); the
+    local fold serves gateways older than that signal."""
     mode = "view" if _retrying(gateway.supports_replay_view, should_stop=should_stop) else "local"
     if on_mode:
         on_mode(mode)
@@ -798,9 +817,11 @@ def follow_run(
         on_view(view)
 
     try:
-        follower = follow_run_view if mode == "view" else follow_run_ledger_locally
-        return follower(gateway=gateway, run_id=run_id, on_view=_on_view, should_stop=should_stop,
-                        on_offline=on_offline, on_online=on_online)
+        if mode == "view":
+            return follow_run_view(gateway=gateway, run_id=run_id, on_view=_on_view, should_stop=should_stop,
+                                   on_offline=on_offline, on_online=on_online, on_host=on_host)
+        return follow_run_ledger_locally(gateway=gateway, run_id=run_id, on_view=_on_view, should_stop=should_stop,
+                                         on_offline=on_offline, on_online=on_online)
     finally:
         for lt in live:
             lt.stop()

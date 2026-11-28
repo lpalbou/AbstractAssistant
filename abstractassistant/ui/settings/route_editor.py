@@ -65,6 +65,11 @@ def _prefs(controller: Any) -> Any:
 def _update_prefs(controller: Any, **updates: Any) -> bool:
     return safe_call(controller, "update_preferences", default=None, **updates) is not None
 
+# The model options' words, shared with the automation editor's Model field (one place).
+REASONING_LABEL = "Reasoning"
+MTP_DEPTH_LABEL = "MTP depth"
+LEVEL_NOT_ADVERTISED = "This model does not advertise it"
+
 _REASONING_LABELS = {
     "none": "None",
     "minimal": "Minimal",
@@ -457,7 +462,7 @@ class RouteOverrideEditor(QWidget):
         # chat model, like its provider and its name — not of the page, and not
         # of a voice, image, video, music or sound-effect model, none of which
         # has anything to think about.
-        self.reasoning_label = QLabel("Reasoning")
+        self.reasoning_label = QLabel(REASONING_LABEL)
         form.addWidget(self.reasoning_label, 4, 0)
         # A combo, not a 7-button ladder: the ladder could not shrink below
         # 508px, which pushed Apply off the screen at the dialog's own default
@@ -472,7 +477,7 @@ class RouteOverrideEditor(QWidget):
         self.reasoning_note.setWordWrap(False)
         self.reasoning_note.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         form.addWidget(self.reasoning_note, 5, 1)
-        self.speculation_label = QLabel("MTP depth")
+        self.speculation_label = QLabel(MTP_DEPTH_LABEL)
         self.speculation_combo = QComboBox()
         self.speculation_combo.currentIndexChanged.connect(self._on_speculation_changed)
         # Under the list: why it offers what it offers (the gateway's sentence or the kit's), and
@@ -1196,7 +1201,7 @@ class RouteOverrideEditor(QWidget):
             if item is not None:
                 item.setEnabled(usable)
             self.reasoning_combo.setItemData(
-                index, "" if usable else "This model does not advertise it", Qt.ToolTipRole
+                index, "" if usable else LEVEL_NOT_ADVERTISED, Qt.ToolTipRole
             )
         self.reasoning_combo.setCurrentIndex(max(0, self.reasoning_combo.findData(current)))
         self.reasoning_combo.blockSignals(False)

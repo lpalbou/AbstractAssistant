@@ -135,9 +135,8 @@ Linux and Windows may work but are not packaged to the same standard.
 Start a local gateway for development:
 
 ```bash
-export ABSTRACTGATEWAY_FLOWS_DIR="$PWD/abstractgateway/flows/bundles"
 export ABSTRACTGATEWAY_AUTH_TOKEN="your-shared-token"
-abstractgateway serve --host 127.0.0.1 --port 8080
+abstractgateway serve --host 127.0.0.1 --port 8080 --flows-dir "$PWD/abstractgateway/flows/bundles"
 ```
 
 Launch the tray assistant:

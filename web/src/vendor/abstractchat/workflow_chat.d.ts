@@ -2,6 +2,7 @@ import type { AfGatewayFetch } from "@abstractframework/ui-kit";
 import React from "react";
 import { type ComposerAttachment } from "./attachment_uploads.js";
 import type { ChatMessage, ChatMessageCardProps } from "./chat_message_card.js";
+import { type ChatThreadProps } from "./chat_thread.js";
 import { type WorkflowInteraction } from "./workflow_interaction.js";
 import type { StreamRepliesMode } from "./llm_delta.js";
 import { type AvatarConversationOptions } from "./avatar_conversation.js";
@@ -45,6 +46,17 @@ export type WorkflowChatProps = {
     avatarConversation?: AvatarConversationOptions;
     /** Fully controlled transcript. The host owns message persistence and identity. */
     messages: ChatMessage[];
+    /**
+     * Opens the thread with this message at the top instead of at the bottom, once per `key`
+     * (`ChatThreadProps.openAt`; e.g. an automation's id and its newest run's first message).
+     * Absent = the thread sticks to the bottom, as before.
+     */
+    openAt?: ChatThreadProps["openAt"];
+    /** Earlier messages the host can load (`ChatThreadProps.earlier`): the thread's "load earlier"
+     * control, and the person's scroll to the top. Absent = none. */
+    earlier?: ChatThreadProps["earlier"];
+    /** `false`: no composer (a read-only thread whose host offers no message to send). Default true. */
+    composer?: boolean;
     /** Authenticated app-origin artifact reads, never model-provided URLs. */
     artifactFetch?: AfGatewayFetch;
     attachmentScope?: string;

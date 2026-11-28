@@ -331,13 +331,16 @@ def automation_controls(summary: Mapping[str, Any], *, busy: bool = False) -> Di
     # kit's ``automationControls().active``). It needs the capability of the
     # transition a click would request: pause when active, resume when paused.
     toggle_cap = "pause" if status == "active" else "resume"
+    # A failed automation (it stopped) is turned back on with the switch when the gateway lists
+    # `resume` for it (spec D, the kit's `revivable`); without it the automation reads as ended.
+    revivable = status == "failed" and "resume" in caps
     if busy:
         active: Tuple[bool, str] = (False, "Working…")
     elif summary.get("legacy"):
         active = (False, "Legacy schedule: managed with its existing controls.")
     elif status == "archived":
         active = (False, "Archived: history is kept, nothing runs.")
-    elif not live:
+    elif not live and not revivable:
         active = (False, "The automation has ended.")
     elif toggle_cap not in caps:
         active = (False, "Not permitted for this automation.")
@@ -347,7 +350,7 @@ def automation_controls(summary: Mapping[str, Any], *, busy: bool = False) -> Di
     return {
         "active": active,
         "pause": gate("pause", status == "active", "Already paused." if status == "paused" else "The automation has ended."),
-        "resume": gate("resume", status == "paused", "Already running on schedule." if status == "active" else "The automation has ended."),
+        "resume": gate("resume", status in ("paused", "failed"), "Already running on schedule." if status == "active" else "The automation has ended."),
         "run_now": gate("run_now", live and not running, "A run is in progress." if running else "The automation has ended."),
         "stop_current": gate("stop_current", running, "Nothing is running."),
         "revise": gate("revise", True, ""),
@@ -378,16 +381,21 @@ def active_short_reason(summary: Mapping[str, Any], reason: str) -> str:
 
 # ------------------------------------------------------ control hints
 
-def _controls_spec_path() -> Path:
-    """The vendored ``automation_controls.json`` (in-repo, installed, or frozen)."""
+def _asset_path(name: str) -> Path:
+    """A vendored asset (in-repo, installed, or frozen)."""
     import sys
 
     frozen_base = getattr(sys, "_MEIPASS", None)
     if frozen_base:
-        candidate = Path(frozen_base) / "abstractassistant" / "assets" / "automation_controls.json"
+        candidate = Path(frozen_base) / "abstractassistant" / "assets" / name
         if candidate.exists():
             return candidate
-    return Path(__file__).resolve().parent.parent / "assets" / "automation_controls.json"
+    return Path(__file__).resolve().parent.parent / "assets" / name
+
+
+def _controls_spec_path() -> Path:
+    """The vendored ``automation_controls.json`` (in-repo, installed, or frozen)."""
+    return _asset_path("automation_controls.json")
 
 
 # The controls' names, hints and run-now glyph: a BYTE-IDENTICAL copy of
@@ -399,6 +407,12 @@ def _controls_spec_path() -> Path:
 AUTOMATION_CONTROLS: Dict[str, Any] = json.loads(_controls_spec_path().read_text(encoding="utf-8"))
 CONTROL_HINTS: Dict[str, str] = dict(AUTOMATION_CONTROLS["hints"])
 RUN_NOW_GLYPH: Dict[str, Any] = dict(AUTOMATION_CONTROLS["icons"]["run_now"])
+
+# The words of the Edit form, the Failed group and the live line of a run in progress: a
+# BYTE-IDENTICAL copy of AbstractUIC's canonical `ui-kit/src/automations/automation_edit_words.json`
+# (tests/basic/test_automation_wave_edit.py fails when it drifts). A missing or unreadable copy fails
+# the import, and a missing word fails where it is read: there is no fallback text.
+EDIT_WORDS: Dict[str, Any] = json.loads(_asset_path("automation_edit_words.json").read_text(encoding="utf-8"))
 
 
 # ------------------------------------------------ schedule@2 (round 16, R16.1)
@@ -1304,6 +1318,160 @@ def prepare_workflow_input(schema_response: Mapping[str, Any], supplied: Mapping
     return inputs
 
 
+# ------------------------------------------------ the target's inputs (one place)
+
+#: Keys the gateway derives from a workspace payload when it stores a definition: dropped on every change.
+WORKSPACE_DERIVED_KEYS = ("workspace_access_mode", "workspace_allowed_paths")
+
+
+def _is_workspace_payload(value: Any) -> bool:
+    return isinstance(value, Mapping) and isinstance(value.get("folders"), list)
+
+
+def workspace_payload(value: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The stored shape ``{posture, default_mode, folders: [{path, mode}]}`` (None stays None)."""
+    if value is None:
+        return None
+    return {
+        "posture": str(value.get("posture") or ""),
+        "default_mode": str(value.get("default_mode") or "rw"),
+        "folders": [{"path": str(r.get("path") or ""), "mode": str(r.get("mode") or "")} for r in value.get("folders") or []],
+    }
+
+
+def automation_workspace(definition: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The definition's ``target.input_data.workspace`` or None ("Use my default")."""
+    target = (definition or {}).get("target") if isinstance(definition, Mapping) else None
+    data = target.get("input_data") if isinstance(target, Mapping) else None
+    value = data.get("workspace") if isinstance(data, Mapping) else None
+    return workspace_payload(value) if _is_workspace_payload(value) else None
+
+
+def with_workspace(input_data: Optional[Mapping[str, Any]], value: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
+    """``input_data`` with this payload (None = removed: "Use my default"); the derived keys are dropped."""
+    out = dict(input_data or {})
+    for key in WORKSPACE_DERIVED_KEYS:
+        out.pop(key, None)
+    if value is None:
+        out.pop("workspace", None)
+    else:
+        out["workspace"] = workspace_payload(value)
+    return out
+
+
+def with_target_tools(target: Mapping[str, Any], tools: Optional[List[str]]) -> Dict[str, Any]:
+    """``target`` offering ``tools`` (``input_data.tools`` and ``_runtime.allowed_tools``); None =
+    the workflow's own defaults (both removed). Never mutates ``target``."""
+    result = copy.deepcopy(dict(target))
+    data = result.setdefault("input_data", {})
+    if tools is None:
+        data.pop("tools", None)
+        runtime = data.get("_runtime")
+        if isinstance(runtime, dict):
+            runtime.pop("allowed_tools", None)
+    else:
+        data["tools"] = list(tools)
+        data.setdefault("_runtime", {})["allowed_tools"] = list(tools)
+    return result
+
+
+def retarget_input(data: Mapping[str, Any]) -> Dict[str, Any]:
+    """The inputs a run keeps when the automation moves to another workflow (the kit's
+    ``retargetAutomationInput``): the portable agent settings only; a different workflow owns
+    its own input defaults. ``_runtime`` is written only when something in it is kept."""
+    keys = ("prompt", "tools", "provider", "model", "temperature", "seed", "max_iterations", "max_in_tokens", "system", "_limits")
+    out = {key: copy.deepcopy(data[key]) for key in keys if key in data}
+    runtime = data.get("_runtime")
+    if isinstance(runtime, Mapping):
+        allowed = ("allowed_tools", "provider", "model", "thinking", "speculation", "stream")
+        kept = {key: copy.deepcopy(runtime[key]) for key in allowed if key in runtime}
+        if kept:
+            out["_runtime"] = kept
+    return out
+
+
+# ---------------------------------------- the model an automation runs on
+
+MODEL_HALF_PAIR_ERROR: str = EDIT_WORDS["edit"]["model_half_pair"]
+
+
+def _model_text(value: Any) -> str:
+    if isinstance(value, bool):
+        return ""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        return str(int(value)) if value.is_integer() else repr(value)
+    return ""
+
+
+def automation_model_from(input_data: Any) -> Dict[str, Any]:
+    """THE one reading of an automation's model choice in ``definition.target.input_data`` (the kit's
+    ``automationModelFrom``, every case of ``automation_model_cases.json``): provider/model from
+    ``provider``/``model``, else ``_runtime.provider``/``_runtime.model``, only as a pair (half a pair
+    reads as nothing chosen); ``reasoning`` from ``_runtime.thinking``; ``speculation`` (MTP) from
+    ``_runtime.speculation`` as stored. ``{"provider": "", "model": ""}`` = nothing chosen."""
+    data = input_data if isinstance(input_data, Mapping) else {}
+    rt = data.get("_runtime")
+    runtime = rt if isinstance(rt, Mapping) else {}
+    provider = _model_text(data.get("provider")) or _model_text(runtime.get("provider"))
+    model = _model_text(data.get("model")) or _model_text(runtime.get("model"))
+    pair = bool(provider and model)
+    out: Dict[str, Any] = {"provider": provider if pair else "", "model": model if pair else ""}
+    reasoning = _model_text(runtime.get("thinking"))
+    if reasoning:
+        out["reasoning"] = reasoning
+    if "speculation" in runtime:
+        out["speculation"] = copy.deepcopy(runtime["speculation"])
+    return out
+
+
+def with_automation_model(input_data: Mapping[str, Any], value: Mapping[str, Any]) -> Dict[str, Any]:
+    """``input_data`` with the model choice written where `automation_model_from` reads it (the
+    kit's ``withAutomationModel``): the pair at BOTH ``provider``/``model`` and
+    ``_runtime.provider``/``_runtime.model``, ``_runtime.thinking``, ``_runtime.speculation``
+    (False = MTP off), values as given. An unset value (missing, None, "") REMOVES its key at both
+    levels, and an emptied ``_runtime`` is removed. Half a pair raises ValueError. Never mutates."""
+    provider, model = value.get("provider"), value.get("model")
+    if bool(provider) != bool(model):
+        raise ValueError(MODEL_HALF_PAIR_ERROR)
+    out = copy.deepcopy(dict(input_data))
+    rt = out.get("_runtime")
+    runtime: Dict[str, Any] = dict(rt) if isinstance(rt, Mapping) else {}
+
+    def put(target: Dict[str, Any], key: str, v: Any) -> None:
+        if v is None or (isinstance(v, str) and v == ""):
+            target.pop(key, None)
+        else:
+            target[key] = copy.deepcopy(v)
+
+    put(out, "provider", provider)
+    put(out, "model", model)
+    put(runtime, "provider", provider)
+    put(runtime, "model", model)
+    put(runtime, "thinking", value.get("reasoning"))
+    put(runtime, "speculation", value.get("speculation"))
+    if runtime:
+        out["_runtime"] = runtime
+    else:
+        out.pop("_runtime", None)
+    return out
+
+
+def _model_key(value: Mapping[str, Any]) -> str:
+    """The comparable form of a model choice: the values the mapping would write (the kit's ``modelKey``)."""
+    return json.dumps(
+        [value.get("provider") or "", value.get("model") or "", value.get("reasoning") or "", value.get("speculation")],
+        sort_keys=True,
+    )
+
+
+#: `revise_changes`: a field the form did not offer (nothing to compare, nothing written).
+UNCHANGED: Any = object()
+
+
 def revise_changes(
     summary: Mapping[str, Any],
     *,
@@ -1315,18 +1483,35 @@ def revise_changes(
     notify_email: Optional[bool] = None,
     email_recipients: Optional[Tuple[str, str]] = None,
     calendar: Optional[ScheduleWhen] = None,
+    schedule_kind: Optional[str] = None,
+    prompt: Optional[str] = None,
+    tool_modes: Optional[Mapping[str, str]] = None,
+    tools: Any = UNCHANGED,
+    model: Optional[Mapping[str, Any]] = None,
+    retarget: Optional[Mapping[str, Any]] = None,
+    workspace: Any = UNCHANGED,
 ) -> Tuple[Optional[Dict[str, Any]], List[str]]:
-    """Only the fields that changed (``None`` when nothing did), or errors.
+    """The WHOLE ``PATCH /automations/{id}`` of the Edit form (the kit's ``reviseChanges``): only
+    the fields that changed (``None`` when nothing did), or errors.
+
     A new interval keeps the rest of the trigger config (the server mints a
     new binding and re-anchors so no past tick fires); for ``email.received@1``
     the old ``start_at`` is dropped so the revised trigger never re-reads mail,
-    and the interval is at least 60 s. With the committed ``definition``,
-    ``notify_email`` and ``email_recipients`` update result delivery in ``notify``."""
+    and the interval is at least 60 s. ``schedule_kind`` (every | daily | weekly |
+    monthly) different from the stored one writes ``schedule@2`` with the new rule
+    (``every``, or ``calendar``) plus the kept ``time_zone`` / ``count`` / ``until``;
+    ``start_at`` and ``anchor`` are never carried. With the committed ``definition``,
+    ``notify_email`` and ``email_recipients`` update result delivery in ``notify``,
+    and the target is built here from what the form holds: per-tool ``tool_modes``
+    (else the ``tools`` allow-list), the task (``prompt``), the ``model`` the person
+    chose (`automation_model_from`'s shape; None = not chosen), another workflow
+    (``retarget``: the new ``{bundle_ref, flow_id}`` / ``{flow_id: "@default", interface}``)
+    and the Workspaces value (``workspace``)."""
     errors: List[str] = []
     changes: Dict[str, Any] = {}
     name = str(title or "").strip()
     if not name:
-        errors.append("Title is required.")
+        errors.append(EDIT_WORDS["edit"]["title_required"])
     elif len(name) > 120:
         errors.append("Title is at most 120 characters.")
     elif name != summary.get("title"):
@@ -1335,7 +1520,29 @@ def revise_changes(
     config = trigger.get("config") if isinstance(trigger.get("config"), Mapping) else {}
     email_trigger = is_email_trigger(trigger)
     before = config.get("every") if trigger.get("source_id") == "schedule" or email_trigger else None
-    if every is not None and every != before:
+    before_kind = schedule_kind_of(trigger)
+    kind_changed = schedule_kind is not None and before_kind is not None and schedule_kind != before_kind
+    if kind_changed:
+        # A change of kind (spec E): schedule@2 with the new rule plus the kept time zone and
+        # limits; never the old start_at / anchor (the gateway re-anchors from the save).
+        kept = {k: config[k] for k in ("time_zone", "count", "until") if k in config}
+        if schedule_kind == "every":
+            if every is None or parse_duration(every) is None:
+                errors.append("Interval must be a whole number of minutes, hours or days (e.g. 30m, 8h, 7d).")
+            else:
+                changes["trigger"] = {"source_id": "schedule", "source_version": SCHEDULE_VERSION,
+                                      "config": {"kind": "every", "every": every, **kept}}
+        elif schedule_kind in CALENDAR_KINDS and calendar is not None and calendar.kind == schedule_kind:
+            rule, rule_errors = calendar_config(calendar)
+            errors.extend(rule_errors)
+            if not rule_errors:
+                changes["trigger"] = {"source_id": "schedule", "source_version": SCHEDULE_VERSION, "config": {**rule, **kept}}
+        else:
+            raise ValueError(f"revise_changes: schedule kind {schedule_kind!r} needs its rule (calendar={calendar!r})")
+    # An interval is read only for the interval kind (or a kind Edit does not change): a value left
+    # in the hidden interval field is never written onto a calendar rule.
+    interval_kind = schedule_kind in (None, "every")
+    if every is not None and every != before and not kind_changed and interval_kind:
         if parse_duration(every) is None:
             errors.append("Interval must be a whole number of minutes, hours or days (e.g. 30m, 8h, 7d).")
         elif email_trigger and (_duration_seconds(every) or 0) < EMAIL_MIN_EVERY_SECONDS:
@@ -1349,7 +1556,7 @@ def revise_changes(
                 "source_version": trigger.get("source_version"),
                 "config": new_config,
             }
-    if calendar is not None and is_schedule_v2(trigger):
+    if calendar is not None and is_schedule_v2(trigger) and not kind_changed:
         before_rule = calendar_when_from(config)
         if before_rule is not None and calendar != before_rule:
             rule, rule_errors = calendar_config(calendar)
@@ -1376,9 +1583,84 @@ def revise_changes(
         errors.extend(rcpt_errors)
         if not rcpt_errors and (bool(notify_email) != notify_emails(definition.get("notify")) or wanted != current):
             changes["notify"] = notify_for(bool(notify_email), wanted)
+    target = copy.deepcopy(dict(definition.get("target") or {})) if definition is not None else None
+    before_model = automation_model_from((target or {}).get("input_data")) if target is not None else None
+    model_changed = model is not None and before_model is not None and _model_key(model) != _model_key(before_model)
+    if model_changed and bool(model.get("provider")) != bool(model.get("model")):
+        errors.append(MODEL_HALF_PAIR_ERROR)
+    target_input = (target or {}).get("input_data")
+    before_prompt = target_input.get("prompt") if isinstance(target_input, Mapping) else None
+    if prompt is not None and isinstance(before_prompt, str) and not str(prompt).strip():
+        errors.append(EDIT_WORDS["edit"]["task_required"])  # the kit's rule: a task cannot be emptied
+    if summary.get("flow_missing") is True and target is not None and retarget is None:
+        # Spec D: the pinned flow is not installed; resending it is a 422, so Save needs another one.
+        errors.append(EDIT_WORDS["edit"]["flow_not_installed"])
     if errors:
         return None, errors
+    if target is not None:
+        _revise_target(changes, definition or {}, target, prompt=prompt, tool_modes=tool_modes, tools=tools,
+                       model=model if model_changed else None, retarget=retarget, workspace=workspace)
     return (changes or None), []
+
+
+def _revise_target(
+    changes: Dict[str, Any],
+    definition: Mapping[str, Any],
+    target: Dict[str, Any],
+    *,
+    prompt: Optional[str],
+    tool_modes: Optional[Mapping[str, str]],
+    tools: Any,
+    model: Optional[Mapping[str, Any]],
+    retarget: Optional[Mapping[str, Any]],
+    workspace: Any,
+) -> None:
+    """The target half of `revise_changes`, merged into ``changes`` in one order: the tools, the
+    task, the model, another workflow, the Workspaces value. Each step builds on the target the
+    previous ones wrote (else the definition's)."""
+
+    def base(keys: Tuple[str, ...]) -> Dict[str, Any]:
+        return changes.get("target") or {key: copy.deepcopy(target[key]) for key in keys if key in target}
+
+    if tool_modes is not None and dict(tool_modes) != automation_tool_modes(definition, list(tool_modes)):
+        # Per-tool Off / Ask / Auto: the offered tools and the definition's own approvals.
+        changes.update(tool_mode_changes({**dict(definition), "target": target}, tool_modes))
+    elif tools is not UNCHANGED and tools != target_tool_names(target):
+        moved = with_target_tools(target, tools)
+        changes["target"] = {key: moved[key] for key in ("bundle_ref", "flow_id", "input_data") if key in moved}
+    data = target.get("input_data") if isinstance(target.get("input_data"), Mapping) else {}
+    before_prompt = data.get("prompt")
+    text = str(prompt or "").strip()
+    if prompt is not None and isinstance(before_prompt, str) and text and text != before_prompt.strip():
+        current = base(("bundle_ref", "flow_id", "interface", "input_data"))
+        changes["target"] = {**current, "input_data": {**(current.get("input_data") or {}), "prompt": text}}
+    if model is not None:
+        current = base(("bundle_ref", "flow_id", "input_data"))
+        changes["target"] = {**current, "input_data": with_automation_model(current.get("input_data") or {}, model)}
+    if retarget is not None:
+        current_input = (changes.get("target") or target).get("input_data") or {}
+        changes["target"] = {**copy.deepcopy(dict(retarget)), "input_data": retarget_input(current_input)}
+    if workspace is not UNCHANGED and (retarget is not None or workspace != automation_workspace(definition)):
+        # The Workspaces section's value rides the same revision (target.input_data.workspace); after
+        # a move to another workflow (which keeps the portable inputs only) it is written again.
+        current = base(("bundle_ref", "flow_id", "input_data"))
+        changes["target"] = {**current, "input_data": with_workspace(current.get("input_data") or {}, workspace)}
+
+
+def schedule_kind_of(trigger: Any) -> Optional[str]:
+    """The Edit form's kind of a stored trigger: "every" for a fixed interval (schedule@1, or
+    schedule@2 ``kind: every``), "daily" / "weekly" / "monthly" for a calendar rule; None for
+    anything Edit does not change the kind of (an email check, an event, a one-shot)."""
+    t = trigger if isinstance(trigger, Mapping) else {}
+    if t.get("source_id") != "schedule":
+        return None
+    config = t.get("config") if isinstance(t.get("config"), Mapping) else {}
+    if is_schedule_v2(t):
+        kind = config.get("kind")
+        if kind in CALENDAR_KINDS:
+            return str(kind)
+        return "every" if kind == "every" and isinstance(config.get("every"), str) else None
+    return "every" if isinstance(config.get("every"), str) else None
 
 
 # ------------------------------------------------ the automation as a chat
@@ -1541,6 +1823,37 @@ def next_run_chip(summary: Mapping[str, Any], *, now: Optional[datetime] = None)
     chip = f"{head} · {clock}" if clock else head
     served = format_served_local(summary.get("next_run_local"), summary.get("time_zone"))
     return chip, (f"Next scheduled run: {served}" if served else "Next scheduled run")
+
+
+def next_run_label(summary: Mapping[str, Any], *, now: Optional[datetime] = None) -> str:
+    """The next run as the kit's ``nextRunLabel`` says it: the served ``next_run_local`` and how
+    far the served ``next_run_at`` is ("2026-11-29 08:00 Europe/Paris (in 3 h)"); otherwise why
+    there is none ("none while paused", "when something new arrives", "when someone presses Run
+    now", "none scheduled"). Nothing is computed from a clock but the distance."""
+    served = format_served_local(summary.get("next_run_local"), summary.get("time_zone"))
+    when = _parse_ts(summary.get("next_run_at"))
+    if served and when is not None:
+        delta = (when - (now or datetime.now(timezone.utc))).total_seconds()
+        return f"{served} ({'due now' if delta < 60 else 'in ' + relative_span(delta)})"
+    status = summary.get("status")
+    trigger = summary.get("trigger") if isinstance(summary.get("trigger"), Mapping) else {}
+    if status == "paused":
+        return "none while paused"
+    if status == "active" and trigger and is_event_trigger(trigger):
+        return "when something new arrives"
+    if status == "active" and trigger.get("source_id") == "manual":
+        return "when someone presses Run now"
+    return "none scheduled"
+
+
+def restarted_notice(summary: Mapping[str, Any], *, now: Optional[datetime] = None) -> str:
+    """What a stopped automation's Restart says once the gateway has taken it (the kit's
+    ``useAutomationNoticeAction``): "Back on. Next run: <next run>." when the refreshed summary is
+    active, "Back on." until then."""
+    words = EDIT_WORDS["failed"]
+    if summary.get("status") != "active":
+        return str(words["back_on"])
+    return str(words["restarted"]).replace("{when}", next_run_label(summary, now=now))
 
 
 def context_mode_text(summary: Mapping[str, Any]) -> str:

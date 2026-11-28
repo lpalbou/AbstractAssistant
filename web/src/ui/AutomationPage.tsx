@@ -1,18 +1,35 @@
-import { Icon, describeToolCall, isApiError, readableKey, trustAfterApproveAll, waitToolCalls, type AttentionWait, type AutomationDefinition, type AutomationSummary, type OccurrenceRow, type ToolCatalogItem } from "@abstractframework/ui-kit";
-import { WorkflowChat } from "../vendor/abstractchat/conversation.js";
-import { automationCardNext, automationCardSchedule } from "../vendor/abstractsessions/session_cards.js";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { AutomationChat, automationAnswerMessageId as answerId, renderAutomationText, type RunContextReader } from "@abstractframework/panel-chat";
+import {
+  AutomationHeaderCard,
+  Icon,
+  automationToolModes,
+  describeToolCall,
+  readableKey,
+  streamTtsJsonl,
+  gatewayVoiceOptions,
+  trustAfterApproveAll,
+  voiceTtsRequest,
+  waitToolCalls,
+  type ApiError,
+  type AttentionWait,
+  type AutomationCommandType,
+  type AutomationDefinition,
+  type AutomationModelPickerOptions,
+  type AutomationSummary,
+  type OccurrenceRow,
+  type ToolCatalogItem,
+  type TriggerSourceEntry,
+  type VoiceClientPreferences,
+} from "@abstractframework/ui-kit";
+import type { ChatMessage } from "../vendor/abstractchat/conversation.js";
+import { useGatewayVoice } from "../vendor/abstractvoice/use_gateway_voice.js";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import type { AssistantHost } from "../host";
 import type { GatewayClient } from "../gateway/client";
-import { automationToolModes, automationTrust, setAutomationTrust } from "../lib/automation_tools";
-import { RUNS_SHOWN, latestDiscussable, runMessages, waitingRun } from "../lib/automations";
+import { automationTrust, setAutomationTrust } from "../lib/automation_tools";
+import { RUNS_SHOWN, mergeRuns, waitingRun, withKeptLive } from "../lib/automations";
 import { answerToolWait, automationErrorText, type Automations } from "./useAutomations";
-
-/** "0:07", "1:05": how long a Run has been starting. */
-export function elapsedText(ms: number): string {
-  const s = Math.max(0, Math.floor(ms / 1000));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-}
 
 /** The automation's task (what it is asked each run), from its definition. */
 export function taskOf(definition: AutomationDefinition | null): string {
@@ -20,38 +37,55 @@ export function taskOf(definition: AutomationDefinition | null): string {
   return typeof prompt === "string" ? prompt : "";
 }
 
+/** A refusal as the header card shows it (the kit's words for the gateway's code and message). */
+function apiErrorOf(e: unknown): ApiError {
+  const inner = e && typeof e === "object" && "status" in e && "code" in e ? e : (e as { error?: unknown } | null)?.error;
+  if (inner && typeof inner === "object" && "code" in inner && "message" in inner) return inner as ApiError;
+  return { status: 0, code: "client_error", message: automationErrorText(e) };
+}
+
 /**
- * One automation, as the watch shows it: its name, how many times it ran, how often and when next
- * (Paused for a paused one), Run (Stop while a run is in progress) and Edit, its task; then its
- * runs as a conversation (what its trigger sent, the answer), the latest ten. Opening it marks its
- * new results seen. Talking here never writes into the automation: it opens a conversation about
- * its latest run. A run waiting for you opens in the conversation view, where it is answered.
+ * One automation, as a chat (operator 2026-11-27: "an automation must read like a chat"): the kit's
+ * header card (title and state, the actions, the parameters as chips that open this app's Edit
+ * page), then the shared chat of its runs (panel-chat `AutomationChat`: each run's task as your
+ * message, its answer as the Assistant's, read aloud like a conversation's). Under the thread, this
+ * app's own: a run's tool request with Approve all ("Allowed for its runs", the watch's), and a run
+ * waiting for an answer, which opens in the conversation view. Talking here opens a conversation
+ * about its latest run.
  */
 export function AutomationPage(props: {
   client: GatewayClient;
+  host: AssistantHost;
   automations: Automations;
   summary: AutomationSummary;
+  voicePrefs: VoiceClientPreferences;
   onEdit: () => void;
   /** A conversation was started (about this automation, or a run to answer): open it. */
   onOpenConversation: (sessionId: string, runId: string) => void;
 }) {
-  const { api, replace, catalog, approveTrusted, trustScope } = props.automations;
+  const { api, replace, catalog, models, approveTrusted, trustScope } = props.automations;
+  const { client, host } = props;
   const id = props.summary.automation_id;
   const [summary, setSummary] = useState(props.summary);
   const [definition, setDefinition] = useState<AutomationDefinition | null>(null);
   const [runs, setRuns] = useState<OccurrenceRow[] | null>(null);
-  const [error, setError] = useState("");
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [earlier, setEarlier] = useState(false);
+  const [error, setError] = useState<ApiError | null>(null);
+  const [note, setNote] = useState("");
   const [starting, setStarting] = useState<number | null>(null);
-  const [now, setNow] = useState(Date.now());
   const [busy, setBusy] = useState(false);
-  const [draft, setDraft] = useState("");
   const [tools, setTools] = useState<ToolCatalogItem[]>([]);
+  const [sources, setSources] = useState<TriggerSourceEntry[]>([]);
   const [trust, setTrust] = useState<string[]>(() => automationTrust(trustScope, props.summary.automation_id));
   const [answering, setAnswering] = useState(false);
   useEffect(() => void catalog().then(setTools, () => undefined), [catalog]);
+  useEffect(() => void api.listTriggerSources().then((r) => setSources(r.items as TriggerSourceEntry[]), () => undefined), [api]);
   const mounted = useRef(true);
   useEffect(() => () => void (mounted.current = false), []);
-  useEffect(() => setSummary(props.summary), [props.summary]);
+  // The list's row carries no live line (the detail route serves it): keep the page's while the
+  // row names the same run.
+  useEffect(() => setSummary((prev) => withKeptLive(prev, props.summary)), [props.summary]);
 
   /** Reads it again: the row (to the list too) and its definition. */
   const reread = useCallback(async () => {
@@ -65,41 +99,59 @@ export function AutomationPage(props: {
     return detail.summary;
   }, [api, id, replace]);
 
-  const readRuns = useCallback(async () => {
+  /** The newest page of its runs, merged into the ones already read (earlier pages stay). */
+  const readRuns = useCallback(async (first = false) => {
     const page = await api.listOccurrences(id, { limit: RUNS_SHOWN });
-    if (mounted.current) setRuns(page.items);
+    if (!mounted.current) return;
+    setRuns((prev) => mergeRuns(prev ?? [], page.items));
+    if (first) setCursor(page.next_cursor ?? null);
   }, [api, id]);
 
-  // Opening: its runs, then its new results are seen (read fresh: the cursor known before a run
-  // ended would leave that run new).
+  const loadEarlier = async () => {
+    if (!cursor) return;
+    setEarlier(true);
+    try {
+      const page = await api.listOccurrences(id, { limit: RUNS_SHOWN, cursor });
+      if (!mounted.current) return;
+      setRuns((prev) => mergeRuns(prev ?? [], page.items));
+      setCursor(page.next_cursor ?? null);
+    } catch (e) {
+      setError(apiErrorOf(e));
+    } finally {
+      if (mounted.current) setEarlier(false);
+    }
+  };
+
+  // Opening: its runs and the automation as served.
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        await readRuns();
-        const fresh = await reread();
-        if (cancelled) return;
-        const attention = fresh.attention;
-        if (attention.cursor && (attention.unseen_count > 0 || attention.unread)) {
-          // As the watch: a failed "seen" leaves the results new, nothing else to say.
-          await api.markSeen(id, attention.cursor).then(async () => { if (!cancelled) await reread(); }, () => undefined);
-        }
+        await readRuns(true);
+        await reread();
       } catch (e) {
-        if (!cancelled) setError(automationErrorText(e));
+        if (!cancelled) setError(apiErrorOf(e));
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [api, id, readRuns, reread]);
+  }, [readRuns, reread]);
 
   // While a run is in progress (or starting): read it every 3 s; its runs again once it is over.
   const running = Boolean(summary.current_occurrence) || summary.attention.pending_waits > 0;
+  // A run that started since its runs were read gets its row, once per run.
+  const currentRun = summary.current_occurrence?.run_id ?? null;
+  const listedRun = useRef<string | null>(null);
+  useEffect(() => {
+    if (!currentRun || runs === null || listedRun.current === currentRun || runs.some((r) => r.run_id === currentRun)) return;
+    listedRun.current = currentRun;
+    void readRuns().catch(() => undefined);
+  }, [currentRun, runs, readRuns]);
   useEffect(() => {
     if (!running && starting === null) return;
     const timer = setInterval(() => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      setNow(Date.now());
       void reread().then((fresh) => {
         if (!mounted.current) return;
         if (fresh.current_occurrence) setStarting(null);
@@ -112,53 +164,77 @@ export function AutomationPage(props: {
     return () => clearInterval(timer);
   }, [running, starting, reread, readRuns]);
 
-  const run = async () => {
-    setError("");
+  // ---- read aloud, as the conversation page does (the gateway's voice, the person's choice) ----
+  const voicePrefs = useRef(props.voicePrefs);
+  voicePrefs.current = props.voicePrefs;
+  // The run a spoken answer belongs to (the gateway's TTS route is per run); a run that never
+  // started has no route: the newest run that did is used.
+  const speakRun = useRef("");
+  const voice = useGatewayVoice({
+    ...gatewayVoiceOptions(props.voicePrefs),
+    tts_stream: host.capabilities.audioPlayback.available
+      ? async function* (text, signal) {
+          const run = speakRun.current;
+          if (!run) throw new Error("Read aloud needs a run of this automation on the gateway");
+          yield* streamTtsJsonl({
+            path: host.gatewayUrl(`runs/${encodeURIComponent(run)}/voice/tts/stream`),
+            headers: host.auth.headers(true),
+            body: { text, ...voiceTtsRequest(voicePrefs.current) },
+            ...(signal ? { signal } : {}),
+          });
+        }
+      : undefined,
+    on_error: (message) => setNote(message),
+  });
+  const started = useMemo(() => (runs ?? []).filter((r) => !(r as OccurrenceRow & { not_started?: boolean }).not_started), [runs]);
+  const runOfMessage = useMemo(() => {
+    const byId = new Map<string, string>();
+    for (const r of started) byId.set(answerId(r.run_id), r.run_id);
+    return byId;
+  }, [started]);
+  const messageProps = useMemo(() => ({
+    images: "link" as const,
+    ...(voice.tts_supported
+      ? {
+          onSpeakToggle: (m: ChatMessage) => {
+            const newest = [...started].sort((a, b) => b.index - a.index)[0];
+            speakRun.current = runOfMessage.get(String(m.id || "")) ?? newest?.run_id ?? "";
+            void voice.toggle_tts(String(m.id || ""), m.content);
+          },
+          getSpeakState: (m: ChatMessage) => (voice.tts_playback.key === String(m.id || "") ? voice.tts_playback.status : "idle"),
+        }
+      : {}),
+  }), [voice, started, runOfMessage]);
+
+  const readRunContext = useMemo<RunContextReader>(() => ({ input_data: (run) => client.inputData(run), run: (run) => client.getRun(run) }), [client]);
+  const modelPickerOptions = useMemo<AutomationModelPickerOptions>(() => ({
+    fetchProviders: models.fetchProviders, fetchModels: models.fetchModels, fetchModelCapabilities: models.fetchModelCapabilities, fetchGatewayDefault: models.fetchGatewayDefault, reasoningLadder: [],
+  }), [models]);
+
+  const onCommand = async (type: string, payload?: Parameters<Automations["api"]["sendAutomationCommand"]>[1]["payload"], meta?: { command_id: string }) => {
+    setError(null);
     setBusy(true);
-    setStarting(Date.now());
+    if (type === "automation.run_now") setStarting(Date.now());
     try {
-      await api.sendAutomationCommand(id, { type: "automation.run_now" });
+      const receipt = await api.sendAutomationCommand(id, { type: type as AutomationCommandType, ...(payload ? { payload } : {}), ...(meta ? { command_id: meta.command_id } : {}) });
+      await reread();
+      return receipt;
     } catch (e) {
       setStarting(null);
-      const inner = isApiError(e) ? e : (e as { error?: unknown }).error;
-      if (isApiError(inner) && inner.status === 409) {
-        setError("It is already running.");
-        void reread();
-      } else setError(`Couldn't start it. ${automationErrorText(e)}`);
+      throw e;
     } finally {
       setBusy(false);
     }
-  };
-
-  const stop = async () => {
-    setError("");
-    setBusy(true);
-    try {
-      await api.sendAutomationCommand(id, { type: "automation.stop_current" });
-      await reread();
-    } catch {
-      setError("Couldn't stop it.");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const talk = async (text: string) => {
-    const index = latestDiscussable(runs ?? []);
-    if (index === null) throw new Error("It has not run yet: there is nothing to talk about.");
-    const started = await api.discuss(id, { occurrence_index: index, prompt: text });
-    setDraft("");
-    props.onOpenConversation(started.session_id, started.run_id);
   };
 
   const answer = async (row: OccurrenceRow) => {
     try {
-      const r = await props.client.getRun(row.run_id);
+      const r = await client.getRun(row.run_id);
       const session = typeof r.session_id === "string" ? r.session_id : "";
       if (!session) throw new Error("This run has no conversation to open.");
       props.onOpenConversation(session, row.run_id);
     } catch (e) {
-      setError(automationErrorText(e));
+      setError(apiErrorOf(e));
     }
   };
 
@@ -171,16 +247,16 @@ export function AutomationPage(props: {
   const decide = async (approved: boolean, all = false) => {
     if (!toolWait) return;
     setAnswering(true);
-    setError("");
+    setError(null);
     try {
       if (all && widened) {
         setAutomationTrust(trustScope, id, widened);
         setTrust(widened);
       }
-      await answerToolWait(props.client, toolWait, approved);
+      await answerToolWait(client, toolWait, approved);
       await reread();
     } catch (e) {
-      setError(automationErrorText(e));
+      setError(apiErrorOf(e));
     } finally {
       setAnswering(false);
     }
@@ -189,83 +265,82 @@ export function AutomationPage(props: {
     setAutomationTrust(trustScope, id, []);
     setTrust([]);
   };
+  const waiting = toolWait ? null : waitingRun(started);
 
-  const task = taskOf(definition);
-  const count = Number.isSafeInteger(summary.occurrence_count) ? summary.occurrence_count : null;
-  const paused = summary.status === "paused";
-  const ended = summary.status === "completed" || summary.status === "failed";
-  const next = summary.status === "active" ? automationCardNext(summary.next_run_at, now) : "";
-  const waiting = toolWait ? null : waitingRun(runs ?? []);
-  const showStop = Boolean(summary.current_occurrence) && starting === null;
-  const messages = runMessages(runs ?? []);
-  const canTalk = latestDiscussable(runs ?? []) !== null;
+  const notes = trust.length > 0 || toolWait || waiting || note ? (
+    <div className="aa-chat__notes">
+      {toolWait && (
+        <div className="aa-approval" role="group" aria-label="A run asks for approval">
+          <p className="aa-approval__title">A run asks to:</p>
+          <ul>{calls.map((c, i) => <li key={i}>{describeToolCall(c).sentence}</li>)}</ul>
+          <div className="aa-approval__actions">
+            <button type="button" className="aa-button" disabled={answering} onClick={() => void decide(false)}>Deny</button>
+            {widened && <button type="button" className="aa-button" disabled={answering} onClick={() => void decide(true, true)}>Approve all</button>}
+            <button type="button" className="aa-button aa-button--primary" disabled={answering} onClick={() => void decide(true)}>Approve</button>
+          </div>
+        </div>
+      )}
+      {waiting ? (
+        <p className="aa-note" role="status">
+          A run is waiting for you.{" "}
+          <button type="button" className="aa-link" onClick={() => void answer(waiting)}>Answer</button>
+        </p>
+      ) : null}
+      {trust.length > 0 && (
+        <div className="aa-trust" role="group" aria-label="Allowed for its runs">
+          <p className="aa-trust__title"><Icon name="check" size={14} /> Allowed for its runs</p>
+          <p>{trust.map(readableKey).join(", ")}</p>
+          <p className="aa-trust__note">Approved by this browser when it sees them.</p>
+          <button type="button" className="aa-button" onClick={askAgain}>Ask again</button>
+        </div>
+      )}
+      {note ? <p className="aa-note aa-note--error" role="alert">{note}</p> : null}
+    </div>
+  ) : null;
 
   return (
     <div className="aa-automation-page" data-automation-id={id}>
-      <WorkflowChat
-        className="aa-chat"
-        messages={messages}
-        draft={draft}
-        onDraftChange={setDraft}
-        onSend={talk}
-        disabled={!canTalk}
-        placeholder={canTalk ? "Talk about its latest run" : "It has not run yet"}
-        emptyState={<div className="aa-empty"><h2>{runs === null && !error ? "Loading its runs…" : "It has not run yet"}</h2></div>}
-        header={
-          <div className="aa-automation-head">
-            <div className="aa-automation-head__line">
-              <h1 className="aa-chat__title" title={summary.title}>{summary.title || "Automation"}</h1>
-              <div className="aa-automation-head__actions">
-                <button type="button" className="aa-button" onClick={props.onEdit} aria-label="Edit"><Icon name="edit" size={16} /> Edit</button>
-                <button type="button" className={`aa-button${showStop ? " aa-button--stop" : " aa-button--primary"}`} disabled={busy || ended}
-                  onClick={() => void (showStop ? stop() : run())} aria-label={starting !== null ? "Starting the run" : showStop ? "Stop this run" : "Run"}>
-                  {starting !== null ? <Icon name="loader" size={16} /> : <Icon name={showStop ? "stop" : "play"} size={16} />} {showStop ? "Stop" : "Run"}
-                </button>
-              </div>
-            </div>
-            <p className="aa-automation-head__facts">
-              {count !== null && <span title={`Ran ${count} ${count === 1 ? "time" : "times"}`}><Icon name="loop" size={14} /> {count}</span>}
-              <span title={summary.trigger_text || summary.schedule_rule_text || ""}>
-                <Icon name={paused ? "pause" : ended ? "stop" : "clock"} size={14} /> {paused ? "Paused" : ended ? "Ended" : automationCardSchedule(summary)}
-              </span>
-              {next && <span title="Next run"><Icon name="playCircle" size={14} /> {next}</span>}
-            </p>
-            {starting !== null && <p className="aa-automation-head__starting" role="status">{running ? "Running…" : "Starting…"} {elapsedText(now - starting)}</p>}
-            {task && task !== summary.title && <p className="aa-automation-head__task"><span>Task</span>{task}</p>}
-            {summary.context_mode === "growing" && <p className="aa-automation-head__note"><Icon name="loop" size={14} /> Builds on its earlier runs</p>}
-            {trust.length > 0 && (
-              <div className="aa-trust" role="group" aria-label="Allowed for its runs">
-                <p className="aa-trust__title"><Icon name="check" size={14} /> Allowed for its runs</p>
-                <p>{trust.map(readableKey).join(", ")}</p>
-                <p className="aa-trust__note">Approved by this browser when it sees them.</p>
-                <button type="button" className="aa-button" onClick={askAgain}>Ask again</button>
-              </div>
-            )}
-            {toolWait && (
-              <div className="aa-approval" role="group" aria-label="A run asks for approval">
-                <p className="aa-approval__title">A run asks to:</p>
-                <ul>{calls.map((c, i) => <li key={i}>{describeToolCall(c).sentence}</li>)}</ul>
-                <div className="aa-approval__actions">
-                  <button type="button" className="aa-button" disabled={answering} onClick={() => void decide(false)}>Deny</button>
-                  {widened && <button type="button" className="aa-button" disabled={answering} onClick={() => void decide(true, true)}>Approve all</button>}
-                  <button type="button" className="aa-button aa-button--primary" disabled={answering} onClick={() => void decide(true)}>Approve</button>
-                </div>
-              </div>
-            )}
-          </div>
-        }
-        footer={error || waiting ? (
-          <div className="aa-chat__notes">
-            {waiting ? (
-              <p className="aa-note" role="status">
-                A run is waiting for you.{" "}
-                <button type="button" className="aa-link" onClick={() => void answer(waiting)}>Answer</button>
-              </p>
-            ) : null}
-            {error ? <p className="aa-note aa-note--error" role="alert">{error}</p> : null}
-          </div>
-        ) : null}
-        messageProps={{ images: "link" }}
+      <AutomationHeaderCard
+        className="aa-automation-headcard"
+        summary={summary}
+        {...(definition ? { definition } : {})}
+        occurrences={runs ?? []}
+        triggerSources={sources}
+        busy={busy}
+        {...(error ? { error } : {})}
+        onRevise={async (changes, expectedRevision, meta) => {
+          const receipt = await api.reviseAutomation(id, { changes, ...(expectedRevision !== null ? { expected_revision: expectedRevision } : {}), ...(meta ? { command_id: meta.command_id } : {}) });
+          await reread();
+          return receipt;
+        }}
+        onCommand={onCommand}
+        modelPickerOptions={modelPickerOptions}
+        toolCatalog={tools}
+        previewSchedule={api.previewSchedule}
+        // Edit is this app's page (its Active switch, the title that follows the task): the card's
+        // Edit button and its chips open it, never the card's own dialog.
+        editOpen={false}
+        onEditOpenChange={(open) => { if (open) props.onEdit(); }}
+        renderText={renderAutomationText}
+      />
+      <AutomationChat
+        className="aa-chat aa-automation-chat"
+        summary={summary}
+        occurrences={runs ?? []}
+        loading={runs === null}
+        {...(cursor ? { onLoadEarlier: () => void loadEarlier(), loadingEarlier: earlier } : {})}
+        fetchGateway={client.fetchGateway}
+        messageProps={messageProps}
+        onTalk={async (text, index) => {
+          const s = await api.discuss(id, { occurrence_index: index, prompt: text });
+          props.onOpenConversation(s.session_id, s.run_id);
+        }}
+        readRunContext={readRunContext}
+        onSeen={async (seen) => {
+          await api.markSeen(id, seen);
+          await reread();
+        }}
+        footer={notes}
       />
     </div>
   );

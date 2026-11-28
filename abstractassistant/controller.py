@@ -1334,6 +1334,13 @@ class AssistantController:
     def set_switcher_tab(self, tab: str) -> None:
         self.llm_manager.set_switcher_tab(tab)
 
+    def switcher_folds(self) -> Dict[str, bool]:
+        """The Automations tab's folds (failed / paused / archived -> open), kept across relaunches."""
+        return dict(self.llm_manager.switcher_folds())
+
+    def set_switcher_fold(self, kind: str, open_: bool) -> None:
+        self.llm_manager.set_switcher_fold(kind, open_)
+
 
     def rename_session(self, session_id: str, title: str) -> None:
         self.llm_manager.rename_session(session_id, title)

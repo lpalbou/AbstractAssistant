@@ -39,9 +39,8 @@ See [Appearance settings](settings.md#appearance--window).
 For local development, load the workflow bundles and set a shared token:
 
 ```bash
-export ABSTRACTGATEWAY_FLOWS_DIR="$PWD/abstractgateway/flows/bundles"
 export ABSTRACTGATEWAY_AUTH_TOKEN="your-shared-token"
-abstractgateway serve --host 127.0.0.1 --port 8080
+abstractgateway serve --host 127.0.0.1 --port 8080 --flows-dir "$PWD/abstractgateway/flows/bundles"
 ```
 
 If no assistant workflow is available on the gateway, the assistant says so and blocks sending

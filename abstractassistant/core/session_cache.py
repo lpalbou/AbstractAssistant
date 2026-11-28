@@ -56,6 +56,9 @@ UNREADABLE_MARKER = "session.unreadable.json"
 SESSION_ID_PREFIX = "sess_"
 # The switcher's two tabs; the last one used is remembered here.
 SWITCHER_TABS = ("sessions", "automations")
+# The Automations tab's folds and whether each starts open (spec A: Failed open; ADR 0048: Paused
+# and Archived folded). The person's choice is kept across relaunches.
+SWITCHER_FOLDS: Dict[str, bool] = {"failed": True, "paused": False, "archived": False}
 _CACHE_VERSION = 1
 
 _TITLE_MAX = 80  # session-picker title bound (marked when it bites; ADR-0026)
@@ -96,6 +99,7 @@ class SessionCache:
         self._fetched_at = ""
         self._truncated = False
         self._switcher_tab = SWITCHER_TABS[0]
+        self._switcher_folds: Dict[str, bool] = dict(SWITCHER_FOLDS)
         self._load()
 
     # ------------------------------------------------------------ properties
@@ -226,6 +230,19 @@ class SessionCache:
                 self._switcher_tab = tab
                 self._save_locked()
 
+    @property
+    def switcher_folds(self) -> Dict[str, bool]:
+        with self._lock:
+            return dict(self._switcher_folds)
+
+    def set_switcher_fold(self, kind: str, open_: bool) -> None:
+        if kind not in SWITCHER_FOLDS:
+            raise ValueError(f"unknown switcher fold {kind!r}")
+        with self._lock:
+            if self._switcher_folds.get(kind) != bool(open_):
+                self._switcher_folds[kind] = bool(open_)
+                self._save_locked()
+
     # --------------------------------------------------------- gateway rows
 
     def rows(self) -> List[GatewaySession]:
@@ -279,6 +296,8 @@ class SessionCache:
                 self._truncated = bool(data.get("truncated"))
                 tab = str(data.get("switcher_tab") or "")
                 self._switcher_tab = tab if tab in SWITCHER_TABS else SWITCHER_TABS[0]
+                folds = data.get("switcher_folds") if isinstance(data.get("switcher_folds"), dict) else {}
+                self._switcher_folds = {k: folds[k] if isinstance(folds.get(k), bool) else v for k, v in SWITCHER_FOLDS.items()}
             if not self._active_session_id:
                 self._mint_locked()
             self._save_locked()
@@ -302,6 +321,7 @@ class SessionCache:
             "fetched_at": self._fetched_at,
             "truncated": self._truncated,
             "switcher_tab": self._switcher_tab,
+            "switcher_folds": dict(self._switcher_folds),
         }
         self._base_dir.mkdir(parents=True, exist_ok=True)
         tmp = self._path.with_suffix(f"{self._path.suffix}.tmp-{uuid.uuid4().hex[:8]}")

@@ -69,6 +69,7 @@ from ..core.automations import (
     current_run,
     trigger_summary,
     is_event_trigger,
+    EDIT_WORDS,
 )
 from ..icons import symbol_icon
 from ..theme import METRICS, THEME
@@ -745,7 +746,8 @@ class AutomationTabRow(RowCard):
             unread=bool(unseen),
             attention=needs_you,
             working=current_run(summary) is not None and not needs_you,
-            failed=(summary.get("last_occurrence") or {}).get("status") == "failed",
+            # Its last run failed, or the automation itself stopped (spec A: a failed automation).
+            failed=(summary.get("last_occurrence") or {}).get("status") == "failed" or summary.get("status") == "failed",
         )
         self.setAccessibleName(
             str(summary.get("title") or "Automation")
@@ -800,6 +802,16 @@ class AutomationTabRow(RowCard):
         self.active_switch = self._active_switch(summary)
         self.active_switch.hide()
         self.column.addWidget(self.metrics_host)
+        # Why it is paused, as the gateway serves it (`paused_reason`, e.g. its flow is no longer
+        # installed: spec D v3); nothing when it serves none.
+        reason = summary.get("paused_reason")
+        self.paused_reason_label: Optional[QLabel] = None
+        if summary.get("status") == "paused" and isinstance(reason, str) and reason.strip():
+            self.paused_reason_label = QLabel(reason.strip(), self)
+            self.paused_reason_label.setObjectName("rowPreview")
+            self.paused_reason_label.setWordWrap(True)
+            self.paused_reason_label.setTextFormat(Qt.PlainText)
+            self.column.addWidget(self.paused_reason_label)
         self.folder = (
             folder_button(summary["workspace_root"], parent=self)
             if summary.get("workspace_root")
@@ -1021,6 +1033,8 @@ class SessionSwitcher(QDialog):
     automation_open_requested = pyqtSignal(str, str)
     automation_control_requested = pyqtSignal(str, str)
     new_automation_requested = pyqtSignal()
+    # A section fold opened or closed (kind: failed | paused | archived, open): the host remembers it.
+    fold_toggled = pyqtSignal(str, bool)
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -1041,10 +1055,14 @@ class SessionSwitcher(QDialog):
         self._selected_index = -1
         self._tab = "sessions"
         self._automations: List[Dict[str, Any]] = []
-        # ADR 0048: the Paused and Archived sections open on a click and start folded.
+        # ADR 0048: the Paused and Archived sections open on a click and start folded; Failed
+        # (spec A) starts OPEN. The host restores the person's choice (`set_fold_state`).
+        self._failed_open = True
         self._paused_open = False
         self._archived_open = False
         self._paused_count: Optional[int] = None
+        self._failed_count: Optional[int] = None
+        self.failed_toggle: Optional[QPushButton] = None
         self.paused_toggle: Optional[QPushButton] = None
         self.archived_toggle: Optional[QPushButton] = None
         self._automation_status = ""
@@ -1295,19 +1313,22 @@ class SessionSwitcher(QDialog):
         *,
         archived: Sequence[Any] = (),
         paused_count: Optional[int] = None,
+        failed_count: Optional[int] = None,
         status: str = "",
         available: bool = True,
     ) -> None:
         """Render the Automations tab: one row per ``automation_id``.
         ``archived`` = the gateway's archived listing (``status=archived``), drawn under
-        "Archived · N"; ``paused_count`` = the gateway's ``paused_automations_count`` (the
-        Paused · N figure; None: the rows are counted); ``available`` = the gateway offers
+        "Archived · N"; ``paused_count`` / ``failed_count`` = the gateway's
+        ``paused_automations_count`` / ``failed_automations_count`` (the Paused · N and
+        Failed · N figures; None: the rows are counted); ``available`` = the gateway offers
         automations (else no tab at all)."""
         grouped = [dict(s) for s in group_by_automation(list(summaries or []) + list(archived or []))]
         text = str(status or "").strip()
         if (
             grouped == self._automations
             and paused_count == self._paused_count
+            and failed_count == self._failed_count
             and text == self._automation_status
             and bool(available) == self._automations_available
         ):
@@ -1317,6 +1338,7 @@ class SessionSwitcher(QDialog):
             return
         self._automations = grouped
         self._paused_count = paused_count
+        self._failed_count = failed_count
         self._automation_status = text
         self._automations_available = bool(available)
         if not self._automations_available and self._tab == "automations":
@@ -1393,10 +1415,14 @@ class SessionSwitcher(QDialog):
             status.setObjectName("switcherStatus")
             status.setWordWrap(True)
             self.auto_layout.addWidget(status)
-        main, paused, archived = self._automation_sections()
+        main, failed, paused, archived = self._automation_sections()
         for summary in main:
             self._add_automation_row(summary, "main")
         # The gateway's figure when it serves one (ADR 0048), else the rows read.
+        failed_n = self._failed_count if (failed and self._failed_count is not None) else len(failed)
+        self.failed_toggle = self._section_toggle("failed", str(EDIT_WORDS["groups"]["failed"]), "circle-x", failed_n)
+        for summary in failed:
+            self._add_automation_row(summary, "failed")
         paused_n = self._paused_count if (paused and self._paused_count is not None) else len(paused)
         self.paused_toggle = self._section_toggle("paused", "Paused", "pause", paused_n)
         for summary in paused:
@@ -1407,39 +1433,91 @@ class SessionSwitcher(QDialog):
         self.auto_layout.addStretch(1)
         self._after_rebuild()
 
-    def _automation_sections(self) -> "tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]":
-        """ADR 0048: the gateway's rows in its order, split by what it serves: the archived
-        listing (``status`` archived), then the ``section`` of the others ("paused" folds under
-        Paused). A gateway that serves no ``section`` gets every live row in the main list."""
+    def _automation_sections(
+        self,
+    ) -> "tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]":
+        """ADR 0048 + spec A: the gateway's rows in its order, split by what it serves: the archived
+        listing (``status`` archived), then Failed (``section`` "failed" or ``status`` "failed":
+        the automation itself stopped), then the ``section`` of the others ("paused" folds under
+        Paused). A gateway that serves no ``section`` gets every other live row in the main list."""
         archived = [s for s in self._automations if s.get("status") == "archived" or s.get("section") == "archived"]
         archived_ids = {str(s.get("automation_id")) for s in archived}
         live = [s for s in self._automations if str(s.get("automation_id")) not in archived_ids]
+        failed = [s for s in live if s.get("section") == "failed" or s.get("status") == "failed"]
+        failed_ids = {str(s.get("automation_id")) for s in failed}
+        live = [s for s in live if str(s.get("automation_id")) not in failed_ids]
         sectioned = any("section" in s for s in live)
         paused = [s for s in live if sectioned and s.get("section") == "paused"]
         paused_ids = {str(s.get("automation_id")) for s in paused}
         main = [s for s in live if str(s.get("automation_id")) not in paused_ids]
-        return main, paused, archived
+        return main, failed, paused, archived
+
+    def set_fold_state(self, folds: Dict[str, bool]) -> None:
+        """The person's remembered folds (``{failed, paused, archived}: open``), e.g. from the last run."""
+        self._failed_open = bool(folds["failed"])
+        self._paused_open = bool(folds["paused"])
+        self._archived_open = bool(folds["archived"])
+        for toggle, kind in ((self.failed_toggle, "failed"), (self.paused_toggle, "paused"), (self.archived_toggle, "archived")):
+            if toggle is not None and not sip.isdeleted(toggle):
+                toggle.blockSignals(True)
+                toggle.setChecked(self._fold_open(kind))
+                toggle.blockSignals(False)
+                self._set_fold_icon(toggle, kind)
+        self._apply_filter()
+
+    def _fold_open(self, kind: str) -> bool:
+        return {"failed": self._failed_open, "paused": self._paused_open, "archived": self._archived_open}[kind]
 
     def _section_toggle(self, kind: str, label: str, icon: str, count: int) -> Optional[QPushButton]:
-        """``Paused · 2`` / ``Archived · 6``: a quiet row that opens its section (absent at 0)."""
+        """``Failed · 1`` / ``Paused · 2`` / ``Archived · 6``: a quiet row that opens or folds its
+        section (absent at 0); folding Failed is how it is hidden."""
         if count <= 0:
             return None
-        toggle = QPushButton(f"{label} · {count}", self.auto_host)
+        text = str(EDIT_WORDS["groups"]["label"]).replace("{section}", label).replace("{count}", str(count))
+        toggle = QPushButton(text, self.auto_host)
         toggle.setObjectName("switcherSection")
         toggle.setProperty("section", kind)
-        toggle.setIcon(symbol_icon(icon, color=THEME.text_muted, size=14))
+        toggle.setProperty("glyph", icon)
         toggle.setCheckable(True)
-        toggle.setChecked(self._paused_open if kind == "paused" else self._archived_open)
+        toggle.setChecked(self._fold_open(kind))
+        self._set_fold_icon(toggle, kind)
         toggle.setCursor(Qt.PointingHandCursor)
         toggle.toggled.connect(lambda checked, k=kind: self._on_section_toggled(k, checked))
         self.auto_layout.addWidget(toggle)
         return toggle
 
+    @staticmethod
+    def _set_fold_icon(toggle: QPushButton, kind: str) -> None:
+        """The app's disclosure chevron (down = open, right = folded, as Settings' sections), then
+        the section's own glyph, in one icon."""
+        from PyQt5.QtGui import QIcon, QPainter, QPixmap
+
+        open_ = toggle.isChecked()
+        chevron = symbol_icon("chevron-down" if open_ else "chevron-right", color=THEME.text_muted, size=14).pixmap(14, 14)
+        glyph = symbol_icon(str(toggle.property("glyph")), color=THEME.danger if kind == "failed" else THEME.text_muted, size=14).pixmap(14, 14)
+        ratio = chevron.devicePixelRatio()
+        canvas = QPixmap(int(32 * ratio), int(14 * ratio))
+        canvas.setDevicePixelRatio(ratio)
+        canvas.fill(Qt.transparent)
+        painter = QPainter(canvas)
+        painter.drawPixmap(0, 0, chevron)
+        painter.drawPixmap(18, 0, glyph)
+        painter.end()
+        toggle.setIcon(QIcon(canvas))
+        toggle.setIconSize(QSize(32, 14))
+        toggle.setProperty("open", "true" if open_ else "false")
+
     def _on_section_toggled(self, kind: str, checked: bool) -> None:
-        if kind == "paused":
+        if kind == "failed":
+            self._failed_open = bool(checked)
+        elif kind == "paused":
             self._paused_open = bool(checked)
         else:
             self._archived_open = bool(checked)
+        toggle = {"failed": self.failed_toggle, "paused": self.paused_toggle, "archived": self.archived_toggle}[kind]
+        if toggle is not None and not sip.isdeleted(toggle):
+            self._set_fold_icon(toggle, kind)
+        self.fold_toggled.emit(kind, bool(checked))
         self._apply_filter()
         self._fit_list()
         self._grow_to_rows()
@@ -1510,10 +1588,10 @@ class SessionSwitcher(QDialog):
         self.tab_buttons["sessions"].setText(f"Conversations · {total}{plus}")
         self.tab_buttons["sessions"].setToolTip(f"{self._sessions_detail} (⌘1)")
 
-        main, paused, archived_rows = self._automation_sections()
+        main, failed, paused, archived_rows = self._automation_sections()
         archived = len(archived_rows)
-        listed = len(main) + len(paused)
-        unread = attention_total(main + paused)
+        listed = len(main) + len(failed) + len(paused)
+        unread = attention_total(main + failed + paused)
         detail = [f"{listed} automation{'s' if listed != 1 else ''}"]
         if archived:
             detail.append(f"{archived} archived")
@@ -1552,13 +1630,13 @@ class SessionSwitcher(QDialog):
         any_automation = False
         # ADR 0048: a folded section's rows show when opened, or while a query matches them.
         searching = bool(" ".join(str(query or "").split()))
-        opened = {"main": True, "paused": self._paused_open, "archived": self._archived_open}
+        opened = {"main": True, "failed": self._failed_open, "paused": self._paused_open, "archived": self._archived_open}
         for row in self._auto_rows:
             kind = getattr(row, "section_kind", "main")
             visible = row.matches(query) and (searching or opened.get(kind, True))
             row.setVisible(visible)
             any_automation = any_automation or visible
-        for toggle, kind in ((self.paused_toggle, "paused"), (self.archived_toggle, "archived")):
+        for toggle, kind in ((self.failed_toggle, "failed"), (self.paused_toggle, "paused"), (self.archived_toggle, "archived")):
             if toggle is not None and not sip.isdeleted(toggle):
                 toggle.setToolTip(
                     f"Hide the {kind} automations" if opened[kind] else f"Show the {kind} automations"
