@@ -54,7 +54,16 @@ const automationRows = [
       details: [{ name: "fetch_url", arguments: { url: "https://example.org/a/very/long/path/that/does/not/break/anywhere/at/all/because/it/is/one/word" } }] }] } }),
   automation("auto-long", LONG, "active", "active"),
   automation("auto-notes", "Consolidate my notes", "paused", "paused", { occurrence_count: 0, next_run_at: undefined }),
+  // Spec D: an automation that stopped (Failed · 1, open by default), which can be turned back on.
+  automation("auto-broken", "Broken digest", "failed", "failed", { next_run_at: undefined, failed_reason: "Its flow digest@0.0.9 is no longer installed. Choose another flow, then turn it back on.",
+    capabilities: ["revise", "resume", "archive", "discuss"] }),
+  // Spec C: a run in progress (its live line is served on the detail route only).
+  automation("auto-running", "Watch the news", "active", "active", { current_occurrence: { index: 4, run_id: "occ-run-4", attempt: 1, status: "running" } }),
 ];
+/** The detail route's live line of the running automation (spec C). */
+const LIVE = { started_at: new Date(Date.now() - 134_000).toISOString(), state: "tool", tool: { name: "web_search", arguments: { query: "AI news" } }, attempt: 1, steps_done: 7 };
+/** Its newest run: a brief taller than any viewport, so "opened on its newest run" is measurable. */
+const BRIEF = Array.from({ length: 70 }, (_, i) => `Line ${i + 1} of the brief: look for what changed in AI news today.`).join("\n");
 const occurrences = [3, 2, 1].map((i) => ({
   run_id: `occ-${i}`, index: i, attempts: 1, fired_at: `2026-11-0${i}T08:00:00Z`, finished_at: `2026-11-0${i}T08:01:00Z`,
   status: i === 2 ? "failed" : "completed", trigger: { source_id: "schedule", summary: "" }, user_turn: i === 3 ? LONG : "Three things today",
@@ -104,13 +113,21 @@ function answer(path, mode) {
   if (m) return json({ run_id: m[1], status: "completed", session_id: "s1" });
   // Automations (W10): the list as the gateway serves it (ADR 0048), one automation, its runs.
   if (path === "api/gateway/automations/defaults") return json({ growing_max_tokens: 50000 });
+  // The Edit form: the schedule preview (POST), the email status and the Model field's reads.
+  if (path === "api/gateway/automations/schedule-preview") return json({ schedule_text: "Every day at 08:00", schedule_rule_text: "Every day at 08:00", time_zone: "Europe/Paris", next_run_at: "2026-11-03T07:00:00Z" });
+  if (path === "api/gateway/me/email") return json({ configured: true, effective_enabled: true, address: "me@example.org" });
+  if (path.startsWith("api/gateway/discovery/providers?")) return json({ items: [{ id: "lmstudio", label: "LM Studio" }] });
+  if (/^api\/gateway\/discovery\/providers\/[^/]+\/models/.test(path)) return json({ models: ["qwen3-4b"] });
+  if (path.startsWith("api/gateway/discovery/models/capabilities")) return json({ capabilities: {} });
+  if (path === "api/gateway/config/capability-defaults") return json({ routes: [{ key: "output.text", provider: "lmstudio", model: "qwen3-4b", source: "gateway" }] });
   if (path.startsWith("api/gateway/automations?status=archived")) return json({ items: [automation("auto-old", "Old monitor", "archived", "archived")], next_cursor: null });
-  if (path.startsWith("api/gateway/automations?")) return json({ items: automationRows, next_cursor: null, paused_automations_count: 1, archived_automations_count: 1, archived_automations: 1 });
+  if (path.startsWith("api/gateway/automations?")) return json({ items: automationRows, next_cursor: null, failed_automations_count: 1, paused_automations_count: 1, archived_automations_count: 1, archived_automations: 1 });
   m = /^api\/gateway\/automations\/([^/?]+)\/occurrences/.exec(path);
-  if (m) return json({ items: occurrences, next_cursor: null });
+  if (m) return json({ items: m[1] === "auto-running" ? [{ ...occurrences[0], run_id: "occ-run-4", index: 4, status: "running", user_turn: BRIEF, answer: "", finished_at: undefined }, ...occurrences] : occurrences, next_cursor: null });
   m = /^api\/gateway\/automations\/([^/?]+)$/.exec(path);
   if (m) {
-    const s = automationRows.find((r) => r.automation_id === m[1]) || automationRows[0];
+    const row = automationRows.find((r) => r.automation_id === m[1]) || automationRows[0];
+    const s = row.current_occurrence ? { ...row, current_occurrence: { ...row.current_occurrence, live: LIVE } } : row;
     return json({ summary: s, active_revision: 2, definition: { revision: 2, title: s.title, target: { flow_id: "@default", interface: "abstractcode.agent.v1", input_data: { prompt: LONG } }, context: { mode: "growing" }, policy: { tool_approval: "auto" }, trigger: s.trigger } });
   }
   if (path.startsWith("api/gateway/bundles?")) return json({ executable_for: "abstractcode.agent.v1", items: [
@@ -250,7 +267,8 @@ try {
     }
   }
   }
-  // Automations (W10): the list (Paused and Archived opened), an automation's page, Edit and New, at
+  // Automations (W10 + automations wave): the list (Failed open, Paused and Archived opened), an
+  // automation's page, Edit (the kit's form), a failed one, a running one, and New, at
   // every width including a 400 px phone, light and dark: nothing scrolls sideways, nothing is off
   // screen, every control reaches 44 px on touch and the app's own everywhere.
   for (const [w, h] of [[400, 860], [760, 900], [1024, 768], [1440, 900]]) {
@@ -274,6 +292,15 @@ try {
       const archived = page.getByRole("button", { name: /Archived · 1/ });
       if (!(await paused.count())) failures.push(`${tag}: no "Paused · 1" section`);
       if (await page.getByText("Consolidate my notes").count()) failures.push(`${tag}: a paused automation shows among the active ones`);
+      // Spec A: "Failed · 1" between the main list and Paused, open by default (its card shown).
+      const failedFold = page.locator('button[data-action="fold-failed"]');
+      if ((await failedFold.textContent())?.trim() !== "Failed · 1") failures.push(`${tag}: no "Failed · 1" fold`);
+      if ((await failedFold.getAttribute("aria-expanded")) !== "true") failures.push(`${tag}: the Failed fold is not open by default`);
+      if (!(await page.getByText("Broken digest").isVisible())) failures.push(`${tag}: the failed automation is not shown in its open fold`);
+      const foldTop = async (l) => (await l.boundingBox())?.y ?? -1;
+      if (!((await foldTop(page.getByText("Watch the news").first())) < (await foldTop(failedFold)) && (await foldTop(failedFold)) < (await foldTop(paused))))
+        failures.push(`${tag}: Failed is not between the main list and Paused`);
+      if (shots) await page.screenshot({ path: join(shots, `${tag}-list-failed.png`) });
       await paused.click();
       await archived.click();
       await page.getByText("Old monitor").waitFor();
@@ -281,19 +308,124 @@ try {
       await measureView(page, `${tag}-list`, errors);
       if (shots) await page.screenshot({ path: join(shots, `${tag}-list.png`) });
       await page.getByRole("button", { name: /Morning digest/ }).first().click();
-      await page.locator(".aa-automation-head").waitFor();
-      await page.getByText("It failed: The provider could not be reached.").waitFor();
+      await page.locator(".aa-automation-page .af-auto-headcard").waitFor();
+      await page.locator(".aa-automation-page .pc-chat-item").first().waitFor();
+      await page.getByText("The provider could not be reached.").first().waitFor();
       await page.getByRole("group", { name: "A run asks for approval" }).waitFor();
       await page.getByRole("button", { name: "Approve all" }).waitFor();
       await page.waitForTimeout(150);
+      // An automation reads like a chat: the kit's header card first, the shared thread second,
+      // nothing between; no fabricated "[Trigger…" text; each answer has its speaker.
+      const structure = await page.evaluate(() => [...(document.querySelector(".aa-automation-page")?.children ?? [])].map((e) => e.className));
+      if (structure.length !== 2 || !/\baf-auto-headcard\b/.test(structure[0]) || !/\bpc-workflow-chat\b/.test(structure[1]))
+        failures.push(`${tag}: the automation page is not the header card then the thread (${structure.join(" | ")})`);
+      if (await page.evaluate(() => (document.querySelector(".aa-automation-page")?.innerText ?? "").split("\n").some((l) => l.trim().startsWith("[Trigger"))))
+        failures.push(`${tag}: a message starts with "[Trigger"`);
+      const answers = page.locator(".aa-automation-page .pc-chat-item--assistant");
+      if (!(await answers.count()) || (await answers.first().locator("[data-speak-state]").count()) !== 1) failures.push(`${tag}: an answer has no speaker`);
+      // Jump buttons appear once the person scrolls away from the bottom.
+      await page.locator(".aa-automation-page .pc-chat-thread").evaluate((e) => { e.scrollTop = 0; e.dispatchEvent(new Event("scroll")); });
+      await page.waitForTimeout(250);
+      if ((await page.locator(".aa-automation-page .pc-chat-jump").getAttribute("data-visible")) !== "true") failures.push(`${tag}: the jump buttons do not appear on scroll`);
       await measureView(page, `${tag}-page`, errors);
       if (shots) await page.screenshot({ path: join(shots, `${tag}-page.png`) });
-      await page.getByRole("button", { name: "Edit", exact: true }).click();
+      await page.locator('.af-auto-headcard [data-action="edit"]').click();
       await page.getByRole("heading", { name: "Edit" }).waitFor();
       await page.getByLabel("Task").waitFor();
+      // The kit's Edit form, inline, every section in its order, this app's Active switch above it.
+      const sections = await page.locator(".af-auto__revise [data-section]").evaluateAll((els) => els.map((e) => e.getAttribute("data-section")));
+      if (sections.join(",") !== "what,model,schedule,memory,tools,results") failures.push(`${tag}: the Edit form's sections are ${sections.join(",") || "absent"}`);
+      if (!(await page.locator('.aa-edit__active [data-action="active"]').count())) failures.push(`${tag}: no Active switch above the Edit form`);
+      await page.waitForTimeout(150);
       await measureView(page, `${tag}-edit`, errors);
-      if (shots) await page.screenshot({ path: join(shots, `${tag}-edit.png`) });
+      if (shots) await page.screenshot({ path: join(shots, `${tag}-edit.png`), fullPage: false });
+      // The whole form, section by section (the page scrolls; the bar stays at the bottom).
+      if (shots) {
+        const form = page.locator(".aa-form-page");
+        const total = await form.evaluate((e) => e.scrollHeight);
+        for (let y = 0, i = 1; y < total; y += h - 120, i++) {
+          await form.evaluate((e, top) => { e.scrollTop = top; }, y);
+          await page.waitForTimeout(60);
+          await page.screenshot({ path: join(shots, `${tag}-edit-${i}.png`) });
+        }
+      }
       await page.getByRole("button", { name: "Cancel" }).click();
+      // Spec D: a failed automation reads as Failed with the kit's note, Edit enabled; its Edit page
+      // has the Active switch off and enabled ("turn it back on").
+      await openNav();
+      await page.getByRole("button", { name: /Broken digest/ }).first().click();
+      await page.locator('.af-auto-headcard [data-fact="failed"]').waitFor();
+      await page.locator(".aa-automation-page .pc-chat-item").first().waitFor();
+      if (await page.locator(".af-auto-headcard").getByText("Ended").count()) failures.push(`${tag}: a failed automation that can be resumed reads "Ended"`);
+      // The served reason alone (a whole sentence that says what to do), and the page's own Active switch.
+      if ((await page.locator('.af-auto-headcard [data-fact="failed"]').textContent())?.trim() !== "Its flow digest@0.0.9 is no longer installed. Choose another flow, then turn it back on.")
+        failures.push(`${tag}: the failed note is not the served reason alone`);
+      const pageSwitch = page.locator('.af-auto-headcard [data-action="active"]');
+      if (!(await pageSwitch.count()) || (await pageSwitch.getAttribute("aria-checked")) !== "false" || (await pageSwitch.isDisabled()))
+        failures.push(`${tag}: a failed automation's page has no Active switch (off, enabled)`);
+      await measureView(page, `${tag}-failed`, errors);
+      if (shots) await page.screenshot({ path: join(shots, `${tag}-failed.png`) });
+      await page.locator('.af-auto-headcard [data-action="edit"]').click();
+      const active = page.locator('.aa-edit__active [data-action="active"]');
+      await active.waitFor();
+      if ((await active.getAttribute("aria-checked")) !== "false" || (await active.getAttribute("aria-disabled")) === "true" || (await active.isDisabled()))
+        failures.push(`${tag}: a failed automation's Active switch is not off and enabled`);
+      // Turning it on is a change of this page's own (hostChanged): Save is enabled, and leaving
+      // asks the form's one Discard question.
+      await active.click();
+      if (!(await page.locator('[data-action="edit-save"]').isEnabled())) failures.push(`${tag}: turning a failed automation back on does not enable Save`);
+      await page.getByRole("button", { name: "Cancel" }).click();
+      if ((await page.locator('[data-action="edit-discard"]').count()) !== 1) failures.push(`${tag}: leaving with the switch turned on does not ask the one Discard question`);
+      else {
+        await page.waitForTimeout(300); // the bar's buttons and the switch finish their transitions
+        if (shots) await page.screenshot({ path: join(shots, `${tag}-failed-edit-discard.png`) });
+        await page.locator('[data-action="edit-discard"]').click();
+      }
+      // Spec B + C: a running automation opens on its newest run (its Task message at the top of the
+      // thread, not stuck to the bottom), its Working… message carries the live line, and the 3 s
+      // re-read never scrolls.
+      await openNav();
+      await page.getByRole("button", { name: /Watch the news/ }).first().click();
+      await page.locator(".af-auto-live").waitFor({ state: "attached" });
+      await page.waitForTimeout(300);
+      const opened = () => page.evaluate(() => {
+        const thread = document.querySelector(".aa-automation-page .pc-chat-thread");
+        const users = [...document.querySelectorAll(".aa-automation-page .pc-chat-item--user")];
+        const task = users[users.length - 1];
+        return thread && task ? { top: Math.round(task.getBoundingClientRect().top - thread.getBoundingClientRect().top), scrollTop: Math.round(thread.scrollTop),
+          max: thread.scrollHeight - thread.clientHeight, live: document.querySelector(".af-auto-live")?.textContent || "" } : null;
+      });
+      const first = await opened();
+      if (!first) failures.push(`${tag}: the running automation's thread or newest Task message is missing`);
+      else {
+        if (Math.abs(first.top) > 2) failures.push(`${tag}: the newest run's Task message is not at the top (${first.top} px from it)`);
+        if (first.scrollTop >= first.max - 20) failures.push(`${tag}: the thread is stuck to the bottom instead of opening on the newest run`);
+        if (!/^\d+:\d\d · .+7 steps so far$/.test(first.live)) failures.push(`${tag}: the live line reads "${first.live}"`);
+        await page.waitForTimeout(3500);
+        const later = await opened();
+        if (later && later.scrollTop !== first.scrollTop) failures.push(`${tag}: the 3 s re-read scrolled the thread (${first.scrollTop} -> ${later.scrollTop})`);
+      }
+      await measureView(page, `${tag}-running`, errors);
+      // A stored title longer than 120 characters opens unchanged, and nothing is to save.
+      if (shots) await page.screenshot({ path: join(shots, `${tag}-running.png`) });
+      await openNav();
+      await page.getByRole("button", { name: /^Please read the whole quarterly/ }).first().click();
+      await page.locator(".aa-automation-page .af-auto-headcard").waitFor();
+      await page.locator('.af-auto-headcard [data-action="edit"]').click();
+      await page.getByLabel("Title").waitFor();
+      if ((await page.getByLabel("Title").inputValue()) !== LONG) failures.push(`${tag}: a long stored title does not open unchanged in Edit`);
+      if (await page.locator('[data-action="edit-save"]').isEnabled()) failures.push(`${tag}: Save is enabled on an untouched long-titled automation`);
+      if (shots) await page.screenshot({ path: join(shots, `${tag}-edit-long-title.png`) });
+      await page.getByRole("button", { name: "Cancel" }).click();
+      await openNav();
+      await page.getByRole("button", { name: /Watch the news/ }).first().click();
+      await page.locator(".af-auto-live").waitFor({ state: "attached" });
+      if (shots) await page.screenshot({ path: join(shots, `${tag}-running.png`) });
+      if (shots) {
+        await page.locator(".aa-automation-page .pc-chat-thread").evaluate((e) => { e.scrollTop = e.scrollHeight; });
+        await page.waitForTimeout(100);
+        await page.screenshot({ path: join(shots, `${tag}-running-live.png`) });
+      }
       await openNav();
       await page.getByRole("button", { name: "New", exact: true }).click();
       await page.getByRole("heading", { name: "New automation" }).waitFor();
@@ -304,7 +436,7 @@ try {
       await measureView(page, `${tag}-new`, errors);
       if (shots) await page.screenshot({ path: join(shots, `${tag}-new.png`) });
       for (const e of errors) failures.push(`${tag}: page error ${e}`);
-      console.log(`${tag}: list, page, edit and new checked`);
+      console.log(`${tag}: list, page, edit, failed, running and new checked`);
       await ctx.close();
     }
   }

@@ -1,34 +1,12 @@
 /**
- * An automation's tools and the watch's "Allowed for its runs" (AppModel.trustAll /
- * allowedByApproveAll): what each tool does for its runs, from its definition, and the tools an
- * Approve all on one of its runs allowed, which this browser then approves when it sees them. The
- * Approve all rule itself is the kit's (`trustAfterApproveAll`).
+ * The watch's "Allowed for its runs" (AppModel.trustAll / allowedByApproveAll): the tools an
+ * Approve all on one of an automation's runs allowed, which this browser then approves when it
+ * sees them. What each tool does for its runs is the kit's reader (`automationToolModes`), and the
+ * Approve all rule is the kit's (`trustAfterApproveAll`).
  */
-import type { ToolCatalogItem, ToolMode } from "@abstractframework/ui-kit";
-
-import type { JsonObject } from "./automations";
+import type { ToolMode } from "@abstractframework/ui-kit";
 
 const names = (v: unknown): string[] | null => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : null);
-const obj = (v: unknown): JsonObject | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as JsonObject) : null);
-
-/**
- * What each tool does for the automation's runs (the watch's `mode(of:for: .automation)`): on Auto
- * or Ask as its definition says, Off when it is not among the tools offered, else as the gateway asks.
- */
-export function automationToolModes(catalog: readonly ToolCatalogItem[], definition: unknown): Record<string, ToolMode> {
-  const input = obj(obj(obj(definition)?.target)?.input_data) ?? {};
-  const runtime = obj(input._runtime) ?? {};
-  // The definition's policy (what the runtime applies); an older definition kept it in its inputs.
-  const policy = obj(obj(obj(definition)?.policy)?.tool_policy) ?? obj(runtime.tool_policy) ?? {};
-  const auto = new Set(names(policy.auto_approve_tools) ?? []);
-  const ask = new Set(names(policy.require_approval_tools) ?? []);
-  const offered = names(runtime.allowed_tools) ?? names(input.tools);
-  const out: Record<string, ToolMode> = {};
-  for (const t of catalog) {
-    out[t.name] = auto.has(t.name) ? "auto" : ask.has(t.name) ? "ask" : offered && !offered.includes(t.name) ? "off" : t.gatewayDefault;
-  }
-  return out;
-}
 
 /**
  * The browser may answer this tool approval for the person: every call is a tool an Approve all

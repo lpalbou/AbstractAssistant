@@ -53,9 +53,8 @@ assistant --help
 Gateway startup for local development:
 
 ```bash
-export ABSTRACTGATEWAY_FLOWS_DIR="$PWD/abstractgateway/flows/bundles"
 export ABSTRACTGATEWAY_AUTH_TOKEN="your-shared-token"
-abstractgateway serve --host 127.0.0.1 --port 8080
+abstractgateway serve --host 127.0.0.1 --port 8080 --flows-dir "$PWD/abstractgateway/flows/bundles"
 ```
 
 ## macOS app build (optional)

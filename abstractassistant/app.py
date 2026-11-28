@@ -208,7 +208,9 @@ from .core.stat_detail import (
 from .core.automations import (
     NotificationLedger,
     automations_with_new_results,
+    EDIT_WORDS,
     continued_sessions,
+    current_run,
     discussion_banner,
     discussion_workspace_note,
     new_failure_indices,
@@ -6297,6 +6299,10 @@ class AssistantPalette(QMainWindow):
         # The Edit form's calendar line: the gateway's schedule-preview (round 16).
         self.automation_view.set_preview_provider(lambda trigger, done: self._automations.schedule_preview(trigger, done))
         self.automation_view.edit_requested.connect(self._load_automation_edit)
+        # The Edit sheet's Model field reads the gateway's catalogs through the controller, off
+        # the GUI thread, and only for the automation still open.
+        self.automation_view.edit_model.source = self._controller
+        self.automation_view.edit_model.runner = self._automation_catalog_run
         # Typing in the composer while an automation is open continues it as a
         # session (`_continue_automation`); a run's "Discuss here" picks the run.
         self.automation_view.discuss_selected.connect(self._on_automation_discuss_selected)
@@ -6772,6 +6778,9 @@ class AssistantPalette(QMainWindow):
             switcher.load_more_requested.connect(self._load_more_sessions)
             switcher.tab_changed.connect(self._on_switcher_tab_changed)
             switcher.new_automation_requested.connect(self._open_new_automation_sheet)
+            # The Failed / Paused / Archived folds as the person left them (kept across relaunches).
+            switcher.set_fold_state(self._controller.switcher_folds())
+            switcher.fold_toggled.connect(self._on_switcher_fold_toggled)
             self._session_switcher = switcher
         self._apply_automations_to_switcher(switcher)
         self._warm_session_digests()
@@ -7226,6 +7235,7 @@ class AssistantPalette(QMainWindow):
             hub.summaries,
             archived=hub.archived,
             paused_count=hub.paused_count,
+            failed_count=hub.failed_count,
             status=self._automations_status_text(),
             available=True,
         )
@@ -7258,6 +7268,9 @@ class AssistantPalette(QMainWindow):
             if summary is not None:
                 previous_revision = self.automation_view.summary.get("revision")
                 self.automation_view.set_summary(summary)
+                if current_run(summary) is not None:
+                    # A run started: its live line is read from the detail (only a detail read stops it).
+                    self._sync_automation_live_timer(True)
                 if previous_revision != summary.get("revision"):
                     hub.detail(view_id, lambda ok, detail: self._on_automation_detail(view_id, ok, detail))
 
@@ -7300,6 +7313,13 @@ class AssistantPalette(QMainWindow):
         except Exception as exc:
             self._set_banner(f"Could not remember the switcher tab: {exc}", tone="warn", key="session")
 
+    def _on_switcher_fold_toggled(self, kind: str, open_: bool) -> None:
+        """A fold of the Automations tab opened or closed: remembered for the next time."""
+        try:
+            self._controller.set_switcher_fold(str(kind), bool(open_))
+        except Exception as exc:
+            self._set_banner(str(EDIT_WORDS["groups"]["remember_failed"]).replace("{reason}", str(exc)), tone="warn", key="session")
+
     def _on_switcher_automation_control(self, automation_id: str, control: str) -> None:
         """An inline control of the Automations tab (pause / resume / run now /
         stop / archive): the same command path as the automation view."""
@@ -7335,6 +7355,9 @@ class AssistantPalette(QMainWindow):
         timer = self._state("_automation_wait_timer")
         if timer is not None:
             timer.stop()
+        # The live line is the newly opened automation's (its detail read restarts the timer).
+        self._sync_automation_live_timer(False)
+        self.automation_view.set_live(None)
         self._automation_occurrences_loading = None
         self._automation_occurrences_refresh_again = ""
         pending_by_automation = self._state("_automation_pending_waits")
@@ -7421,12 +7444,17 @@ class AssistantPalette(QMainWindow):
             if view.pending_waits:
                 view.set_notice("Answer sent; waiting for the run to update…")
                 self._schedule_automation_wait_refresh(aid)
+            # Where the view opens is decided ONCE, here (spec B): a refresh, a live-line change or
+            # a wait that arrives later never scrolls. What needs the person first (a wait to
+            # answer, else an unseen result), otherwise the START of the newest run at the top.
             if where == "top":
                 view.scroll.verticalScrollBar().setValue(0)
             elif where == "attention" and view.scroll_to_attention(focus_run):
                 pass
+            elif any(pair.wait_inputs for pair in view.pairs) and view.scroll_to_attention(""):
+                pass
             elif not view.scroll_to_first_new():
-                view.scroll_to_latest()
+                view.scroll_to_newest_start()
             # Viewing acknowledges the attention items the view DISPLAYED.
             self._automations.mark_seen(summary)
             if self._state("_automation_occurrences_refresh_again") == aid:
@@ -7456,6 +7484,8 @@ class AssistantPalette(QMainWindow):
         timer = self._state("_automation_wait_timer")
         if timer is not None:
             timer.stop()
+        self._sync_automation_live_timer(False)
+        self.automation_view.set_live(None)
         self.automation_view.set_new_runs([])
         self.automation_view.hide()
         self._refresh_attention()
@@ -7801,6 +7831,7 @@ class AssistantPalette(QMainWindow):
             view.set_workflow_detail(None)  # "Workflow: could not be read"
             return
         view.set_workflow_detail(detail)
+        self._apply_automation_live(detail)
         from .ui.automation_workspaces import automation_workspace
 
         value = automation_workspace(detail.get("definition"))
@@ -7811,6 +7842,75 @@ class AssistantPalette(QMainWindow):
             if ok2 and isinstance(effective, dict) and self._state("_automation_view_id") == aid
             else None,
         )
+
+    # The live line of the open automation's run in progress (spec C): ONE 1-s timer ticks the
+    # elapsed time and re-reads `GET /automations/{id}` every third tick while the view is visible;
+    # it stops when the run ends or the view closes.
+    AUTOMATION_LIVE_TICK_MS = 1000
+    AUTOMATION_LIVE_READ_EVERY = 3
+
+    def _apply_automation_live(self, detail: Dict[str, Any]) -> None:
+        """The detail's ``current_occurrence`` (its ``live`` fold) to the view; the timer follows."""
+        summary = detail.get("summary") if isinstance(detail.get("summary"), dict) else {}
+        current = current_run(summary)
+        self.automation_view.set_live(current)
+        self._sync_automation_live_timer(current is not None)
+
+    def _sync_automation_live_timer(self, running: bool) -> None:
+        timer = self._state("_automation_live_timer")
+        if running and self._state("_automation_view_id", ""):
+            if timer is None:
+                timer = QTimer(self)
+                timer.setInterval(self.AUTOMATION_LIVE_TICK_MS)
+                timer.timeout.connect(self._on_automation_live_tick)
+                self._automation_live_timer = timer
+            if not timer.isActive():
+                self._automation_live_ticks = 0
+                timer.start()
+        elif timer is not None:
+            timer.stop()
+
+    def _reread_open_automation_live(self) -> None:
+        """Shown again: the open automation's detail is read once; a run still in progress
+        restarts the live timer (`_apply_automation_live`)."""
+        aid = self._state("_automation_view_id", "")
+        hub = self._state("_automations")
+        if not aid or hub is None:
+            return
+
+        def done(ok: bool, detail: Any) -> None:
+            if ok and isinstance(detail, dict) and self._state("_automation_view_id") == aid:
+                self._apply_automation_live(detail)
+
+        hub.detail(aid, done)
+
+    def _on_automation_live_tick(self) -> None:
+        aid = self._state("_automation_view_id", "")
+        view = self.automation_view
+        if not aid:
+            self._sync_automation_live_timer(False)
+            return
+        if not (self.isVisible() and view.isVisible()):
+            self._sync_automation_live_timer(False)  # not on screen: stopped until shown again
+            return
+        view.tick_live()
+        self._automation_live_ticks = int(self._state("_automation_live_ticks", 0)) + 1
+        if self._automation_live_ticks % self.AUTOMATION_LIVE_READ_EVERY or self._state("_automation_live_reading"):
+            return
+        self._automation_live_reading = True
+        before = dict(view.live_current or {})
+
+        def done(ok: bool, detail: Any) -> None:
+            self._automation_live_reading = False
+            if self._state("_automation_view_id") != aid or not ok or not isinstance(detail, dict):
+                return  # another automation, or not read: the next tick asks again
+            self._apply_automation_live(detail)
+            after = view.live_current or {}
+            if (before.get("index"), before.get("run_id")) != (after.get("index"), after.get("run_id")):
+                # The run ended (or the next attempt / run started): its card and the header follow.
+                self._reload_open_automation()
+
+        self._automations.detail(aid, done)
 
     def _load_run_workspaces(self, host: Any, value: Any) -> None:
         """A Workspaces section (schedule sheet / Edit box): the gateway's dry
@@ -7828,6 +7928,18 @@ class AssistantPalette(QMainWindow):
                 host.show_value(value, None, refusal(effective).replace(f" {WORKSPACE_CHOOSER_TEXT['notSaved']}", ""))
 
         self._automations.run(lambda: controller.workspace_dry_run(value), shown)
+
+    def _automation_catalog_run(self, work: Callable[[], Any], done: Callable[[bool, Any], None]) -> None:
+        """A catalog read of the Edit sheet (providers, models, a model's card): off the GUI thread
+        (`AutomationsHub.run`), and its answer reaches the sheet only while the same automation is
+        still open (the stale-view guard)."""
+        aid = self._state("_automation_view_id", "")
+
+        def guarded(ok: bool, value: Any) -> None:
+            if aid and self._state("_automation_view_id") == aid:
+                done(ok, value)
+
+        self._automations.run(work, guarded)
 
     def _load_automation_edit(self) -> None:
         aid = self._state("_automation_view_id", "")
@@ -7862,7 +7974,8 @@ class AssistantPalette(QMainWindow):
                 view.set_error(self._automations.error_text(value))
                 return
             if self._state("_automation_view_id") == aid:
-                view.set_occurrences(value.get("items") or [], next_cursor=value.get("next_cursor"), append=True)
+                # What the person is looking at stays in place (spec B).
+                view.append_older(value.get("items") or [], next_cursor=value.get("next_cursor"))
 
         self._automations.load_occurrences(aid, loaded, cursor=cursor)
 
@@ -8983,6 +9096,9 @@ class AssistantPalette(QMainWindow):
         timer = self._state("_automations_timer")
         if timer is not None:
             timer.setInterval(self._automations_interval_ms(visible=False))
+        # The live line is re-read only while it is on screen (spec C): hidden = stopped; the
+        # detail read on show starts it again when a run is still in progress.
+        self._sync_automation_live_timer(False)
         for dialog in self._settings_family_dialogs():
             try:
                 # A Settings window the user is TYPING IN keeps itself alive:
@@ -9006,6 +9122,7 @@ class AssistantPalette(QMainWindow):
                 QTimer.singleShot(0, self._poll_automations)
         QTimer.singleShot(0, self._sync_native_traffic_lights)
         QTimer.singleShot(0, self._restore_deferred_history_scroll_on_show)
+        QTimer.singleShot(0, self._reread_open_automation_live)
         self._request_connection_status_refresh()
         # Reopening the window must show a run that is still parked on the
         # user, whatever notice happened to be on screen when it was hidden.

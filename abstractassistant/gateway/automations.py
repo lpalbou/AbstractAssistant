@@ -207,7 +207,11 @@ class AutomationsClient:
         for _ in range(_MAX_PAGES):
             page = self.list(status=status, cursor=cursor, limit=limit)
             if cursor is None:
-                for key, served in (("paused", ("paused_automations_count",)), ("archived", ("archived_automations_count", "archived_automations"))):
+                for key, served in (
+                    ("paused", ("paused_automations_count",)),
+                    ("failed", ("failed_automations_count",)),
+                    ("archived", ("archived_automations_count", "archived_automations")),
+                ):
                     value = next((page.get(k) for k in served if isinstance(page.get(k), int) and not isinstance(page.get(k), bool)), None)
                     if value is not None:
                         counts[key] = int(value)

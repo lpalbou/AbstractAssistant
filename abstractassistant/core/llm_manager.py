@@ -744,6 +744,12 @@ class LLMManager:
     def set_switcher_tab(self, tab: str) -> None:
         self._session_cache.set_switcher_tab(tab)
 
+    def switcher_folds(self) -> Dict[str, bool]:
+        return self._session_cache.switcher_folds
+
+    def set_switcher_fold(self, kind: str, open_: bool) -> None:
+        self._session_cache.set_switcher_fold(kind, open_)
+
     def rename_session(self, session_id: str, title: str) -> None:
         """A LOCAL label for the session, shown instead of its opening prompt."""
         sid = str(session_id or "").strip()
