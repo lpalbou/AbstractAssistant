@@ -33,8 +33,14 @@ from .settings.workspace_chooser import WORKSPACE_CHOOSER_TEXT as WT
 #: The section title in all three apps (the kit's chooser title).
 TITLE = WT["title"]
 
-#: Keys the gateway derives from the payload when it stores a definition: dropped on every change.
-DERIVED_KEYS = ("workspace_access_mode", "workspace_allowed_paths")
+# The value's rules are Qt-free (`core/automations.py`, where `revise_changes` builds the PATCH).
+from ..core.automations import (  # noqa: E402
+    WORKSPACE_DERIVED_KEYS as DERIVED_KEYS,
+    _is_workspace_payload as _is_payload,
+    automation_workspace,
+    with_workspace,
+    workspace_payload as payload,
+)
 
 DryRun = Callable[[Optional[Dict[str, Any]]], Dict[str, Any]]
 
@@ -42,41 +48,6 @@ DryRun = Callable[[Optional[Dict[str, Any]]], Dict[str, Any]]
 def workspaces_line(summary: str) -> str:
     """"Workspaces: <summary>" — the automation's one line (the gateway's summary, verbatim)."""
     return f"{TITLE}: {summary}"
-
-
-def _is_payload(value: Any) -> bool:
-    return isinstance(value, Mapping) and isinstance(value.get("folders"), list)
-
-
-def automation_workspace(definition: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any]]:
-    """The definition's ``target.input_data.workspace`` or None ("Use my default")."""
-    target = (definition or {}).get("target") if isinstance(definition, Mapping) else None
-    data = target.get("input_data") if isinstance(target, Mapping) else None
-    value = data.get("workspace") if isinstance(data, Mapping) else None
-    return payload(value) if _is_payload(value) else None
-
-
-def payload(value: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any]]:
-    """The stored shape ``{posture, default_mode, folders: [{path, mode}]}`` (None stays None)."""
-    if value is None:
-        return None
-    return {
-        "posture": str(value.get("posture") or ""),
-        "default_mode": str(value.get("default_mode") or "rw"),
-        "folders": [{"path": str(r.get("path") or ""), "mode": str(r.get("mode") or "")} for r in value.get("folders") or []],
-    }
-
-
-def with_workspace(input_data: Optional[Mapping[str, Any]], value: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
-    """``input_data`` with this payload (None = removed: "Use my default"); the derived keys are dropped."""
-    out = dict(input_data or {})
-    for key in DERIVED_KEYS:
-        out.pop(key, None)
-    if value is None:
-        out.pop("workspace", None)
-    else:
-        out["workspace"] = payload(value)
-    return out
 
 
 def run_state(value: Optional[Mapping[str, Any]], effective: Mapping[str, Any]) -> Dict[str, Any]:

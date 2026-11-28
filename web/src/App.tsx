@@ -170,7 +170,7 @@ function ConnectedApp(props: { client: GatewayClient; host: AssistantHost; conn:
       }}
     >
       {view.kind === "automation" ? (
-        <AutomationPage key={view.summary.automation_id} client={client} automations={automations} summary={listed(view.summary.automation_id) ?? view.summary}
+        <AutomationPage key={view.summary.automation_id} client={client} host={props.host} voicePrefs={voicePrefs} automations={automations} summary={listed(view.summary.automation_id) ?? view.summary}
           onEdit={() => setView({ kind: "edit", summary: listed(view.summary.automation_id) ?? view.summary })} onOpenConversation={openConversation} />
       ) : view.kind === "edit" ? (
         <AutomationEdit key={`edit:${view.summary.automation_id}`} automations={automations} summary={view.summary}

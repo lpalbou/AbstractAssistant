@@ -1,6 +1,8 @@
 import {
   apiErrorText,
+  automationToolModes,
   createAutomationsClient,
+  createGatewayModelTransport,
   isApiError,
   normalizeToolCatalog,
   waitToolCalls,
@@ -8,12 +10,13 @@ import {
   type AutomationCommandType,
   type AutomationSummary,
   type AutomationsClient,
+  type GatewayModelTransport,
   type ToolCatalogItem,
 } from "@abstractframework/ui-kit";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { GatewayClient } from "../gateway/client";
-import { allowedByApproveAll, automationToolModes, automationTrust, trustedAutomations } from "../lib/automation_tools";
+import { allowedByApproveAll, automationTrust, trustedAutomations } from "../lib/automation_tools";
 import type { AutomationsListing } from "../lib/automations";
 
 /** The list is read at most once a minute (the watch's), and at once after an action. */
@@ -33,6 +36,19 @@ export function automationErrorText(error: unknown): string {
 /** The kit's automations client over this app's gateway fetch (its credentials and CSRF header). */
 export function assistantAutomationsClient(client: GatewayClient): AutomationsClient {
   return createAutomationsClient({ fetch: client.fetchGateway, baseUrl: "" });
+}
+
+/**
+ * The kit's model transport over this app's gateway fetch (the Edit form's Model field). The kit
+ * passes whole `api/gateway/…` paths; a refusal throws with the gateway's status, so the picker
+ * says it could not read the list.
+ */
+export function assistantModelTransport(client: GatewayClient): GatewayModelTransport {
+  return createGatewayModelTransport(async (path) => {
+    const resp = await client.fetchGateway(path, { headers: { Accept: "application/json" } });
+    if (!resp.ok) throw new Error(`The gateway answered ${resp.status}.`);
+    return resp.json();
+  });
 }
 
 /** Answers a tool approval of an automation's run (`resume` with `{approved}`), as the watch does. */
@@ -65,6 +81,7 @@ export type AutomationsState = {
 export function useAutomations(client: GatewayClient, trustScope: string) {
   const api = useMemo(() => assistantAutomationsClient(client), [client]);
   const catalog = useToolCatalog(client);
+  const models = useMemo(() => assistantModelTransport(client), [client]);
   const decided = useRef(new Set<string>());
 
   /**
@@ -145,7 +162,7 @@ export function useAutomations(client: GatewayClient, trustScope: string) {
     setState((s) => (s.page ? { ...s, page: { ...s.page, items: s.page.items.map((r) => (r.automation_id === row.automation_id ? row : r)) } } : s));
   }, []);
 
-  return { api, client, catalog, trustScope, approveTrusted, state, refresh, loadArchived, command, replace };
+  return { api, client, catalog, models, trustScope, approveTrusted, state, refresh, loadArchived, command, replace };
 }
 
 export type Automations = ReturnType<typeof useAutomations>;

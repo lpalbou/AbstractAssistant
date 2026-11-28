@@ -118,7 +118,7 @@ include = ["abstractassistant*"]
 exclude = ["tests*", "docs*", "AbstractAssistant.app*"]
 
 [tool.setuptools.package-data]
-abstractassistant = ["assets/*.png", "assets/automation_controls.json"]
+abstractassistant = ["assets/*.png", "assets/automation_controls.json", "assets/automation_edit_words.json"]
 
 [tool.black]
 line-length = 88

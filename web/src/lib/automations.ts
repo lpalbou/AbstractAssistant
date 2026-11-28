@@ -4,8 +4,7 @@
  * already live in the kit are used from there (`intervalLabel`, `occurrenceViews`, `reviseChanges`);
  * this module holds only what the watch decides on its own side, written once for the web pages.
  */
-import { intervalLabel, occurrenceViews, type AutomationSummary, type OccurrenceRow, type RunToolPlan } from "@abstractframework/ui-kit";
-import type { ChatMessage } from "@abstractframework/panel-chat";
+import { automationGroups, intervalLabel, occurrenceViews, type AutomationGroups, type AutomationSummary, type OccurrenceRow, type RunToolPlan } from "@abstractframework/ui-kit";
 
 /** A JSON object as the gateway sends and reads it. */
 export type JsonObject = Record<string, unknown>;
@@ -23,51 +22,28 @@ export const RUNS_SHOWN = 10;
 export type AutomationsListing = {
   items: AutomationSummary[];
   next_cursor: string | null;
+  failed_automations_count?: number;
   paused_automations_count?: number;
   archived_automations_count?: number;
   archived_automations?: number;
 };
 
-const sectionOf = (s: AutomationSummary): unknown => (s as AutomationSummary & { section?: unknown }).section;
-
 const count = (n: unknown): number | null => (typeof n === "number" && Number.isFinite(n) && n >= 0 ? Math.floor(n) : null);
 
 /**
- * The list as the watch draws it (ADR 0048): the gateway's rows in its order, the paused ones folded
- * under "Paused · N" with the gateway's count. Nothing is sorted here; a gateway that serves no
- * `section` gets every row in the main list and no Paused section.
+ * The list as the watch draws it (ADR 0048, spec A): the gateway's rows in its order (archived
+ * ones are read apart, under "Archived · N"), grouped by the kit's `automationGroups` into the main
+ * list, "Failed · N" and "Paused · N". Nothing is sorted here.
  */
-export function automationSections(page: AutomationsListing | null): { main: AutomationSummary[]; paused: AutomationSummary[]; pausedCount: number; archivedCount: number } {
+export function automationListGroups(page: AutomationsListing | null): AutomationGroups & { archivedCount: number } {
   const rows = (page?.items ?? []).filter((s) => s.status !== "archived");
-  const archivedCount = count(page?.archived_automations_count) ?? count(page?.archived_automations) ?? 0;
-  if (!rows.some((s) => typeof sectionOf(s) === "string")) return { main: rows, paused: [], pausedCount: 0, archivedCount };
-  const paused = rows.filter((s) => sectionOf(s) === "paused");
-  return { main: rows.filter((s) => sectionOf(s) !== "paused"), paused, pausedCount: paused.length ? count(page?.paused_automations_count) ?? paused.length : 0, archivedCount };
-}
-
-/** "30s" → 30, "5m" → 300, "2h" → 7200, "1d" → 86400 (the gateway's `^[1-9][0-9]*[smhd]$`). */
-export function everySeconds(every: string): number | null {
-  const m = /^([1-9][0-9]*)([smhd])$/.exec(every);
-  return m ? Number(m[1]) * { s: 1, m: 60, h: 3600, d: 86400 }[m[2] as "s" | "m" | "h" | "d"] : null;
+  return { ...automationGroups(rows, page), archivedCount: count(page?.archived_automations_count) ?? count(page?.archived_automations) ?? 0 };
 }
 
 /** "Every hour", "Every 12 hours": the kit's interval words, as a choice reads. */
 export function everyLabel(every: string): string {
   const words = intervalLabel(every);
   return words.charAt(0).toUpperCase() + words.slice(1);
-}
-
-/** The interval choices for an automation: the presets, its own first when none of them is it. */
-export function everyChoices(current: string): string[] {
-  const s = everySeconds(current);
-  const presets: string[] = [...EVERY_PRESETS];
-  return !current || presets.some((p) => everySeconds(p) === s) ? presets : [current, ...presets];
-}
-
-/** The automation's interval (`trigger.config.every`), or "" for another trigger. */
-export function everyOf(s: AutomationSummary): string {
-  const every = (s.trigger?.config as JsonObject | undefined)?.every;
-  return typeof every === "string" ? every : "";
 }
 
 /** "08:00" from a `HH:MM` input, or "" when it is not one. */
@@ -157,36 +133,22 @@ export function tokensOf(text: string): number | null {
   return Number.isSafeInteger(n) && n > 0 ? n : null;
 }
 
-/**
- * An automation's runs as the conversation's messages (the watch's orb page): what its trigger
- * sent, then the answer, oldest first, the latest `RUNS_SHOWN`. A run that failed says so; one in
- * progress or waiting for you says that instead of an answer.
- */
-export function runMessages(rows: OccurrenceRow[]): ChatMessage[] {
-  const views = occurrenceViews(rows).slice(-RUNS_SHOWN);
-  const out: ChatMessage[] = [];
-  for (const v of views) {
-    const r = v.row;
-    if (r.user_turn.trim()) out.push({ id: `run:${r.run_id}:asked`, role: "user", title: "Task", content: r.user_turn, ts: r.fired_at, runId: r.run_id });
-    const failed = v.tone === "failed";
-    const content = failed
-      ? `It failed${r.failure?.message ? `: ${r.failure.message}` : "."}`
-      : v.tone === "waiting"
-        ? "Waiting for you."
-        : v.tone === "running"
-          ? "Working…"
-          : r.status === "cancelled"
-            ? "Stopped."
-            : r.answer.trim() || "It finished without a written answer.";
-    out.push({ id: `run:${r.run_id}`, role: "assistant", title: "Assistant", content, ts: r.finished_at || r.fired_at, runId: r.run_id, ...(failed ? { level: "error" as const } : {}) });
-  }
-  return out;
+/** Runs read in pages, merged by run (a fresher read of a run replaces it), newest first. */
+export function mergeRuns(prev: readonly OccurrenceRow[], page: readonly OccurrenceRow[]): OccurrenceRow[] {
+  const byRun = new Map(prev.map((r) => [r.run_id, r] as const));
+  for (const r of page) byRun.set(r.run_id, r);
+  return [...byRun.values()].sort((a, b) => b.index - a.index);
 }
 
-/** The newest run the page can talk about (`POST /discuss` needs a run that happened), or null. */
-export function latestDiscussable(rows: OccurrenceRow[]): number | null {
-  const indexes = occurrenceViews(rows).filter((v) => v.canDiscuss).map((v) => v.row.index);
-  return indexes.length ? Math.max(...indexes) : null;
+/**
+ * The summary to show when a fresher row arrives: the row, keeping the page's live line (served
+ * on the detail route only) while the row names the same run in progress and carries none.
+ */
+export function withKeptLive(prev: AutomationSummary, next: AutomationSummary): AutomationSummary {
+  const was = prev.current_occurrence;
+  const now = next.current_occurrence;
+  if (!now || now.live || !was?.live || !now.run_id || now.run_id !== was.run_id) return next;
+  return { ...next, current_occurrence: { ...now, live: was.live } };
 }
 
 /** The run of the page that waits for you (the newest), or null. */
