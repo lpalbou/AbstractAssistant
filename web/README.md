@@ -81,8 +81,9 @@ its titles, the workflow choice and the run input (desktop parity ports).
 
 Published on npm as [`@abstractframework/assistant`](https://www.npmjs.com/package/@abstractframework/assistant)
 (release history: [CHANGELOG.md](CHANGELOG.md); design: [ADR 0007](../docs/adr/0007_web_assistant.md)).
-Version 0.2.2 shows picture attachments as thumbnails that open at actual size in the preview,
-on ui-kit 0.9.28 and panel-chat 0.9.15 ([changelog](CHANGELOG.md#022---2026-11-18)).
+Version 0.3.0 makes an automation read like a chat (one header with its parameters and controls, then
+its runs as messages and answers), with the shared edit form and a header that stays on one row on a
+phone, on ui-kit 0.9.31 and panel-chat 0.9.16 ([changelog](CHANGELOG.md#030---2026-11-29)).
 Gateway's catalog and tray list it as **Assistant (web)**, next to the desktop Assistant.
 
 ## Install

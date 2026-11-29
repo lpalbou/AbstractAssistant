@@ -77,6 +77,10 @@ repository version you use into your agent's skills directory.
 
 ## What's new
 
+0.20.0 lets you change everything about an automation from the desktop Assistant, including the provider,
+model and reasoning it runs on, and restart one that hit a problem (with AbstractGateway 0.25.0 such an
+automation comes back by itself). See the [0.20.0 release notes](CHANGELOG.md#0200---2026-11-29).
+
 0.19.1 shows a picture the assistant generated on its answer again when you reopen or reload a
 conversation (also generated video and audio). See the
 [0.19.1 release notes](CHANGELOG.md#0191---2026-11-18).
