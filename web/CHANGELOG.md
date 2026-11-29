@@ -6,12 +6,12 @@ in the repository [CHANGELOG](../CHANGELOG.md). Release tags for this package ar
 
 ## [Unreleased]
 
-Needs the unpublished `@abstractframework/ui-kit` 0.9.31 and `@abstractframework/panel-chat` 0.9.16
-(installed locally from packs; `package.json` still asks for the published ^0.9.28 / ^0.9.14, which
-do not have these pieces) and an AbstractGateway with the failed-automation change (the `failed`
-section and count, `failed_reason`, `flow_missing`, resume of a failed automation, and the live line
-`summary.current_occurrence.live` on `GET /automations/{id}`). The `src/vendor` snapshots
-(`abstractchat`, `abstractsessions`, `abstractdocs`) are re-synced from those kit builds.
+## [0.3.0] - 2026-11-29
+
+Built on `@abstractframework/ui-kit` 0.9.31 and `@abstractframework/panel-chat` 0.9.16 from npm; the
+`src/vendor` snapshots (`abstractchat`, `abstractsessions`, `abstractdocs`) are synced from them. The
+automation views need AbstractGateway 0.25.0 or newer (the Failed section and its count, the plain reason
+an automation stopped, restarting it, and the live line of a running run).
 
 ### Changed
 

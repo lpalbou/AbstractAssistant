@@ -5,6 +5,8 @@ changed for users and contributors; design history lives in `docs/adr/` and `doc
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-11-29
+
 ### Added
 
 - **Choose the model an automation runs on.** Edit → How now has Provider, Model, and Reasoning &

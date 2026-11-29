@@ -194,6 +194,10 @@ repository version you use into your agent's skills directory.
 
 ## What's new
 
+0.20.0 lets you change everything about an automation from the desktop Assistant, including the provider,
+model and reasoning it runs on, and restart one that hit a problem (with AbstractGateway 0.25.0 such an
+automation comes back by itself). See the [0.20.0 release notes](CHANGELOG.md#0200---2026-11-29).
+
 0.19.1 shows a picture the assistant generated on its answer again when you reopen or reload a
 conversation (also generated video and audio). See the
 [0.19.1 release notes](CHANGELOG.md#0191---2026-11-18).
@@ -3446,6 +3450,42 @@ All notable changes to AbstractAssistant are documented in this file. Entries de
 changed for users and contributors; design history lives in `docs/adr/` and `docs/backlog/`.
 
 ## [Unreleased]
+
+## [0.20.0] - 2026-11-29
+
+### Added
+
+- **Choose the model an automation runs on.** Edit → How now has Provider, Model, and Reasoning &
+  speed (reasoning level and MTP depth), the same lists and labels as Settings. The first choice,
+  "Workflow / Gateway default", names the model it resolves to today. A saved model the gateway no
+  longer lists reads "(not listed)" with a warning. Nothing changes until you press Save, and a
+  provider without a model is refused with one sentence. The automation's ⋯ menu shows its model.
+- **Run an automation at a given time.** Edit → When now changes an interval ("every 8 hours") into
+  a daily, weekly or monthly time ("every day at 08:00") and back. The automation keeps its time zone
+  and its limits; its next run is the next time on the new schedule.
+- **Failed automations have their own group.** In the Automations list, automations that stopped sit
+  under **Failed · N**, between the list and Paused, open by default. Fold it to hide them. Whether
+  Failed, Paused and Archived are open is remembered the next time you open the app.
+- **Turn a stopped automation back on.** A failed automation can be edited, archived, and turned back
+  on with its **Active** switch or its **Restart** button. Its view says "This automation hit a problem
+  and has not restarted by itself. You can restart it now." and, on its own line, what the gateway says
+  happened ("It stopped on 7 Nov while starting run #38."), with **Restart** beside them; it says "Back
+  on. Next run: …" once the gateway has it running again. One that cannot be restarted shows only the
+  gateway's sentence, without the button. A paused automation shows the gateway's reason for the pause too. When its workflow is no
+  longer installed, Edit marks it "(not installed)" and asks you to choose another one before saving.
+- **See what a running automation is doing.** The run in progress shows one line under its
+  "Running" badge: how long it has been running, what it is doing ("Search the web for AI news"),
+  and how many steps it has done. It refreshes every 3 seconds while you look at it. It needs
+  AbstractGateway with the live line; an older gateway shows "Running" as before.
+
+### Changed
+
+- **An automation opens at the start of its newest run**, not at the bottom of its last answer. A
+  run waiting for you, or a result you have not seen, still comes first. A later refresh never moves
+  the view, and "Load older runs" keeps what you are reading in place.
+- **Edit no longer closes silently on an emptied task.** Clearing the task (or the title) and pressing
+  Save now says "Task is required." (or "Title is required.") and keeps the sheet open.
+- In the Automations list, the Failed, Paused and Archived rows show whether they are open or folded.
 
 ## [0.19.1] - 2026-11-18
 
@@ -8461,8 +8501,9 @@ its titles, the workflow choice and the run input (desktop parity ports).
 
 Published on npm as [`@abstractframework/assistant`](https://www.npmjs.com/package/@abstractframework/assistant)
 (release history: [CHANGELOG.md](CHANGELOG.md); design: [ADR 0007](../docs/adr/0007_web_assistant.md)).
-Version 0.2.2 shows picture attachments as thumbnails that open at actual size in the preview,
-on ui-kit 0.9.28 and panel-chat 0.9.15 ([changelog](CHANGELOG.md#022---2026-11-18)).
+Version 0.3.0 makes an automation read like a chat (one header with its parameters and controls, then
+its runs as messages and answers), with the shared edit form and a header that stays on one row on a
+phone, on ui-kit 0.9.31 and panel-chat 0.9.16 ([changelog](CHANGELOG.md#030---2026-11-29)).
 Gateway's catalog and tray list it as **Assistant (web)**, next to the desktop Assistant.
 
 ## Install
@@ -8800,6 +8841,42 @@ in the repository [CHANGELOG](../CHANGELOG.md). Release tags for this package ar
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-29
+
+Built on `@abstractframework/ui-kit` 0.9.31 and `@abstractframework/panel-chat` 0.9.16 from npm; the
+`src/vendor` snapshots (`abstractchat`, `abstractsessions`, `abstractdocs`) are synced from them. The
+automation views need AbstractGateway 0.25.0 or newer (the Failed section and its count, the plain reason
+an automation stopped, restarting it, and the live line of a running run).
+
+### Changed
+
+- **Edit an automation fully.** The Edit page is the shared Edit form of AbstractUIC (the same one
+  the Observer uses): what it does (title, task, flow), its model, its schedule (repeat, daily,
+  weekly, monthly), memory, tools (run without asking, ask before each, or choose per tool) and
+  where results go. Above it, the **Active** switch pauses or resumes the automation; on an
+  automation that stopped, it is off and turns it back on. A title that is the task still follows
+  the task while you do not edit the title. Save sends only what you changed; leaving with changes
+  asks once, "Discard your changes?".
+- **Failed automations have their own fold.** The list shows **Failed · N** between your automations
+  and **Paused · N**, open until you fold it; this browser remembers whether Failed and Paused are
+  open. An automation whose last run failed but which still runs stays in the main list.
+- **An automation reads like a chat.** Its page is the shared header card of AbstractUIC (title and
+  state, Active, Run now, Edit, Details, Archive, and its settings as chips that open the Edit page),
+  then its runs as a conversation (the shared `AutomationChat` of panel-chat, as in the Observer):
+  each run's task is your message and its answer the Assistant's, with read aloud, Context, "Load
+  earlier", and buttons to jump to the beginning or the latest. It opens at the first answer you
+  have not seen, else the newest run, and does not jump while it refreshes. A run's tool request
+  (with Approve all) and a run waiting for an answer stay under the thread.
+- **A run in progress says what it is doing**: under its "Working…" message, how long it has been
+  running, what it does now ("Search the web for AI news") and how many steps it has done.
+- **A failed automation says what happened**: "This automation hit a problem. It restarts by
+  itself; you can also restart it now.", then the gateway's own sentence about what happened ("It
+  stopped on 7 Nov while starting run #38.") on its own line (only the gateway's sentence when it
+  cannot be restarted), and its page has the **Active** switch to turn it back on. Its header reads "Failed", not "Ended" (a completed automation still
+  reads "Ended"). Edit is offered when the gateway allows it. A refused save says the gateway's
+  reason; "Changed elsewhere meanwhile" is only for an edit made elsewhere. A paused automation
+  shows why it was paused when the gateway says.
+
 ## [0.2.2] - 2026-11-18
 
 Built on `@abstractframework/panel-chat` 0.9.15 from npm; the vendored snapshots
@@ -9004,7 +9081,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "abstractassistant"
-version = "0.19.1"
+version = "0.20.0"
 description = "A gateway-native macOS menu-bar assistant for AbstractFramework: a compact palette, voice questions, automations and a small CLI over AbstractGateway"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -9118,7 +9195,7 @@ include = ["abstractassistant*"]
 exclude = ["tests*", "docs*", "AbstractAssistant.app*"]
 
 [tool.setuptools.package-data]
-abstractassistant = ["assets/*.png", "assets/automation_controls.json"]
+abstractassistant = ["assets/*.png", "assets/automation_controls.json", "assets/automation_edit_words.json"]
 
 [tool.black]
 line-length = 88
@@ -11974,6 +12051,13 @@ class AssistantController:
     def set_switcher_tab(self, tab: str) -> None:
         self.llm_manager.set_switcher_tab(tab)
 
+    def switcher_folds(self) -> Dict[str, bool]:
+        """The Automations tab's folds (failed / paused / archived -> open), kept across relaunches."""
+        return dict(self.llm_manager.switcher_folds())
+
+    def set_switcher_fold(self, kind: str, open_: bool) -> None:
+        self.llm_manager.set_switcher_fold(kind, open_)
+
 
     def rename_session(self, session_id: str, title: str) -> None:
         self.llm_manager.rename_session(session_id, title)
@@ -13525,6 +13609,12 @@ def _retry_after_s(headers: Dict[str, str]) -> Optional[float]:
     return n if n > 0 else None
 
 
+def _runner_warning(out: Dict[str, Any]) -> Optional[str]:
+    """`runner_warning` of a `POST runs/start` answer (gateways that send none: None)."""
+    text = out.get("runner_warning") if isinstance(out, dict) else None
+    return text.strip() if isinstance(text, str) and text.strip() else None
+
+
 def _decode_bytes(raw: bytes, *, label: str) -> str:
     try:
         return raw.decode("utf-8")
@@ -13690,6 +13780,11 @@ class GatewayClient:
 
     #: ``resolved_workflow`` of the last successful ``start_run`` (contract D).
     last_resolved_workflow: Optional[Dict[str, Any]] = None
+    #: ``runner_warning`` of the last successful start (``start_run`` / ``start_run_with_mentions``):
+    #: the gateway's sentence when the run was accepted but may not start now (execution paused,
+    #: or no runner ticks its data dir); None when it said nothing. Never parsed: the pause
+    #: itself is read from the run streams' structured ``event: host``.
+    last_runner_warning: Optional[str] = None
 
     def __init__(self, cfg: GatewayClientConfig) -> None:
         self._cfg = GatewayClientConfig(
@@ -13953,6 +14048,7 @@ class GatewayClient:
             raise RuntimeError("start_run: missing run_id")
         resolved = out.get("resolved_workflow")
         self.last_resolved_workflow = dict(resolved) if isinstance(resolved, dict) else None
+        self.last_runner_warning = _runner_warning(out)
         return run_id.strip()
 
     def _request_json_coded(
@@ -14039,6 +14135,7 @@ class GatewayClient:
             if not turn_id:
                 raise RuntimeError("The gateway kept the message for the entities but returned no turn id.")
             self.last_resolved_workflow = None
+            self.last_runner_warning = None
             return {"agent": agent, "run_id": "", "turn_id": turn_id}
         if agent != "started":
             raise RuntimeError(f"The gateway answered the message with an unknown routing {agent!r}.")
@@ -14047,6 +14144,7 @@ class GatewayClient:
             raise RuntimeError("The gateway accepted the message but returned no run id.")
         resolved = out.get("resolved_workflow")
         self.last_resolved_workflow = dict(resolved) if isinstance(resolved, dict) else None
+        self.last_runner_warning = _runner_warning(out)
         return {"agent": agent, "run_id": run_id, "turn_id": str(out.get("turn_id") or "").strip() or run_id}
 
     def list_entities(self) -> Dict[str, Any]:
@@ -14402,7 +14500,9 @@ class GatewayClient:
         """Follow ``GET /runs/{run_id}/view/stream`` (SSE).
 
         ``on_frame(event, id, data)`` receives ``view`` (the whole view), ``delta`` (``id`` =
-        the cursor token after it) and ``done``; returning False stops. ``last_event_id`` is
+        the cursor token after it), ``done`` and ``host`` (the gateway-wide pause,
+        ``{paused: bool, paused_at, paused_by, reason}``, ``id`` empty; older gateways never send
+        it); returning False stops. ``last_event_id`` is
         sent as ``Last-Event-ID`` (resume: the gateway sends nothing, one delta, or the whole
         view). Keep-alive comments count as activity for ``max_idle_s``. ``on_open()`` runs once the
         stream is connected (a reconnect that only gets keep-alives is still back online). A frame
@@ -14428,6 +14528,20 @@ class GatewayClient:
                     last_activity = time.monotonic()
                     text = _decode_bytes(raw, label="stream_run_view")
                     for ev in parser.push(text):
+                        if ev.event == "host":
+                            # The gateway-wide pause (`{paused, paused_at, paused_by, reason}`, no
+                            # `id:`): sent on open while paused and on every change. It is not part
+                            # of the view, so a frame we cannot read is skipped, never a reconnect.
+                            try:
+                                host = json.loads(ev.data) if ev.data else None
+                            except Exception:
+                                host = None
+                            if not isinstance(host, dict) or not isinstance(host.get("paused"), bool):
+                                warnings.warn(f"#FALLBACK: stream_run_view: unreadable host frame {ev.data!r}; skipped")
+                                continue
+                            if on_frame("host", "", host) is False:
+                                return
+                            continue
                         if ev.event not in {"view", "delta", "done"}:
                             continue
                         try:
@@ -17024,10 +17138,14 @@ def follow_run_view(
     on_online: Optional[Callable[[], None]] = None,
     max_transient_failures: int = 5,
     stream_idle_s: float = 30.0,
+    on_host: Optional[Callable[[bool], None]] = None,
 ) -> ViewFold:
     """Follow one run tree's view until the gateway says `done` (or `should_stop`).
 
-    `on_view(view)` runs after every change of the copy, the first GET included. A reconnect
+    `on_view(view)` runs after every change of the copy, the first GET included. `on_host(paused)`
+    runs when the gateway-wide pause changes (`event: host`; gateways from before that signal
+    never send it): a stream opens with the pause said again when it is still on, so a
+    reconnect first reads as "not paused". A reconnect
     sends the copy's cursor as `Last-Event-ID`: the gateway answers with nothing, one delta, or
     the whole view, so nothing is skipped or folded twice. Consecutive transport failures are
     counted until a stream connects again; a stream that ends without `done` (a proxy closing
@@ -17046,16 +17164,28 @@ def follow_run_view(
             except Exception:
                 return False
 
-    state = {"failures": 0, "offline": False, "done": False, "quiet": 0}
+    state = {"failures": 0, "offline": False, "done": False, "quiet": 0, "host_paused": False}
+
+    def _host(paused: bool) -> None:
+        if paused != state["host_paused"]:
+            state["host_paused"] = paused
+            if on_host:
+                on_host(paused)
 
     def _opened() -> None:
         state["failures"] = 0
+        # The gateway says `host` on open only while paused: a pause lifted while this client
+        # was reconnecting is never said, so a new stream starts from "not paused".
+        _host(False)
         if state["offline"]:
             state["offline"] = False
             if on_online:
                 on_online()
 
     def _frame(event: str, _id: str, data: Dict[str, Any]) -> Optional[bool]:
+        if event == "host":
+            _host(bool(data.get("paused")))
+            return None
         state["quiet"] = 0
         if event == "done":
             state["done"] = True
@@ -17281,10 +17411,13 @@ def follow_run(
     on_online: Optional[Callable[[], None]] = None,
     on_live: Optional[Callable[[Dict[str, Any]], None]] = None,
     on_mode: Optional[Callable[[str], None]] = None,
+    on_host: Optional[Callable[[bool], None]] = None,
 ) -> ViewFold:
     """Follow a run tree until it is done: the gateway's replay view when it serves one
     (`supports_replay_view`), else the same view folded here from its ledger. `on_mode("view"
-    | "local")` says which, before anything renders. `on_live` gets the live reply text."""
+    | "local")` says which, before anything renders. `on_live` gets the live reply text.
+    `on_host(paused)` gets the gateway-wide pause from the view stream (`follow_run_view`); the
+    local fold serves gateways older than that signal."""
     mode = "view" if _retrying(gateway.supports_replay_view, should_stop=should_stop) else "local"
     if on_mode:
         on_mode(mode)
@@ -17299,9 +17432,11 @@ def follow_run(
         on_view(view)
 
     try:
-        follower = follow_run_view if mode == "view" else follow_run_ledger_locally
-        return follower(gateway=gateway, run_id=run_id, on_view=_on_view, should_stop=should_stop,
-                        on_offline=on_offline, on_online=on_online)
+        if mode == "view":
+            return follow_run_view(gateway=gateway, run_id=run_id, on_view=_on_view, should_stop=should_stop,
+                                   on_offline=on_offline, on_online=on_online, on_host=on_host)
+        return follow_run_ledger_locally(gateway=gateway, run_id=run_id, on_view=_on_view, should_stop=should_stop,
+                                         on_offline=on_offline, on_online=on_online)
     finally:
         for lt in live:
             lt.stop()
@@ -17320,6 +17455,7 @@ Runs gateway ledger replay + streaming in a background QThread.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import threading
 import warnings
@@ -17361,6 +17497,8 @@ from ..gateway.replay_view import (
     follow_run,
     stats_from_view,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class GatewayWorker(QThread):
@@ -18057,6 +18195,7 @@ class GatewayWorker(QThread):
             if state["first"] and attach:
                 projector.suppress_history(view)
             state["first"] = False
+            state["status"] = str(view.get("status") or "").strip().lower()
             self._view_stats = stats_from_view(view)
             for art in view.get("artifacts") or []:
                 if "output" in str(art.get("path") or ""):
@@ -18079,6 +18218,7 @@ class GatewayWorker(QThread):
             on_online=self._mark_online,
             on_live=self._handle_delta,
             on_mode=_on_mode,
+            on_host=lambda paused: self._on_gateway_paused(paused, run_status=state.get("status", "")),
         )
         view = fold.view or {}
         status = str(view.get("status") or "").strip().lower()
@@ -18219,6 +18359,16 @@ class GatewayWorker(QThread):
         # any consumer that still reads it.
         self.event_emitted.emit({"type": "connection", "state": "offline", "reason": str(reason or "")})
         self.event_emitted.emit({"type": "status", "status": "offline", "reason": str(reason or "")})
+
+    def _on_gateway_paused(self, paused: bool, *, run_status: str = "") -> None:
+        """The gateway-wide pause, from the run's view stream (`event: host`): the message
+        waits, said as its own status; when execution resumes the run goes back to what its
+        view says (a run waiting for the person stays "waiting", otherwise "thinking")."""
+        if paused:
+            status = "gateway_paused"
+        else:
+            status = "waiting" if run_status == "waiting" else "thinking"
+        self.event_emitted.emit({"type": "status", "status": status})
 
     def _mark_online(self) -> None:
         if not self._offline:
@@ -18565,6 +18715,11 @@ class GatewayWorker(QThread):
                     self._answer_without_agent(session_id=session_id, turn_id=str(started.get("turn_id") or ""))
                     return
                 run_id = str(started.get("run_id") or "")
+                runner_warning = getattr(self._gateway, "last_runner_warning", None)
+                if runner_warning:
+                    # Logged only: the gateway's sentence is operator wording. A pause reaches the
+                    # palette through the run stream's `event: host` (`_on_gateway_paused`).
+                    logger.warning("The gateway accepted run %s with a warning: %s", run_id, runner_warning)
                 if self._llm_manager:
                     self._llm_manager.set_last_run_id(run_id)
                 self._root_run_id = str(run_id or "")
@@ -22195,6 +22350,9 @@ UNREADABLE_MARKER = "session.unreadable.json"
 SESSION_ID_PREFIX = "sess_"
 # The switcher's two tabs; the last one used is remembered here.
 SWITCHER_TABS = ("sessions", "automations")
+# The Automations tab's folds and whether each starts open (spec A: Failed open; ADR 0048: Paused
+# and Archived folded). The person's choice is kept across relaunches.
+SWITCHER_FOLDS: Dict[str, bool] = {"failed": True, "paused": False, "archived": False}
 _CACHE_VERSION = 1
 
 _TITLE_MAX = 80  # session-picker title bound (marked when it bites; ADR-0026)
@@ -22235,6 +22393,7 @@ class SessionCache:
         self._fetched_at = ""
         self._truncated = False
         self._switcher_tab = SWITCHER_TABS[0]
+        self._switcher_folds: Dict[str, bool] = dict(SWITCHER_FOLDS)
         self._load()
 
     # ------------------------------------------------------------ properties
@@ -22365,6 +22524,19 @@ class SessionCache:
                 self._switcher_tab = tab
                 self._save_locked()
 
+    @property
+    def switcher_folds(self) -> Dict[str, bool]:
+        with self._lock:
+            return dict(self._switcher_folds)
+
+    def set_switcher_fold(self, kind: str, open_: bool) -> None:
+        if kind not in SWITCHER_FOLDS:
+            raise ValueError(f"unknown switcher fold {kind!r}")
+        with self._lock:
+            if self._switcher_folds.get(kind) != bool(open_):
+                self._switcher_folds[kind] = bool(open_)
+                self._save_locked()
+
     # --------------------------------------------------------- gateway rows
 
     def rows(self) -> List[GatewaySession]:
@@ -22418,6 +22590,8 @@ class SessionCache:
                 self._truncated = bool(data.get("truncated"))
                 tab = str(data.get("switcher_tab") or "")
                 self._switcher_tab = tab if tab in SWITCHER_TABS else SWITCHER_TABS[0]
+                folds = data.get("switcher_folds") if isinstance(data.get("switcher_folds"), dict) else {}
+                self._switcher_folds = {k: folds[k] if isinstance(folds.get(k), bool) else v for k, v in SWITCHER_FOLDS.items()}
             if not self._active_session_id:
                 self._mint_locked()
             self._save_locked()
@@ -22441,6 +22615,7 @@ class SessionCache:
             "fetched_at": self._fetched_at,
             "truncated": self._truncated,
             "switcher_tab": self._switcher_tab,
+            "switcher_folds": dict(self._switcher_folds),
         }
         self._base_dir.mkdir(parents=True, exist_ok=True)
         tmp = self._path.with_suffix(f"{self._path.suffix}.tmp-{uuid.uuid4().hex[:8]}")
@@ -22785,7 +22960,11 @@ class AutomationsClient:
         for _ in range(_MAX_PAGES):
             page = self.list(status=status, cursor=cursor, limit=limit)
             if cursor is None:
-                for key, served in (("paused", ("paused_automations_count",)), ("archived", ("archived_automations_count", "archived_automations"))):
+                for key, served in (
+                    ("paused", ("paused_automations_count",)),
+                    ("failed", ("failed_automations_count",)),
+                    ("archived", ("archived_automations_count", "archived_automations")),
+                ):
                     value = next((page.get(k) for k in served if isinstance(page.get(k), int) and not isinstance(page.get(k), bool)), None)
                     if value is not None:
                         counts[key] = int(value)
@@ -23254,13 +23433,16 @@ def automation_controls(summary: Mapping[str, Any], *, busy: bool = False) -> Di
     # kit's ``automationControls().active``). It needs the capability of the
     # transition a click would request: pause when active, resume when paused.
     toggle_cap = "pause" if status == "active" else "resume"
+    # A failed automation (it stopped) is turned back on with the switch when the gateway lists
+    # `resume` for it (spec D, the kit's `revivable`); without it the automation reads as ended.
+    revivable = status == "failed" and "resume" in caps
     if busy:
         active: Tuple[bool, str] = (False, "Working…")
     elif summary.get("legacy"):
         active = (False, "Legacy schedule: managed with its existing controls.")
     elif status == "archived":
         active = (False, "Archived: history is kept, nothing runs.")
-    elif not live:
+    elif not live and not revivable:
         active = (False, "The automation has ended.")
     elif toggle_cap not in caps:
         active = (False, "Not permitted for this automation.")
@@ -23270,7 +23452,7 @@ def automation_controls(summary: Mapping[str, Any], *, busy: bool = False) -> Di
     return {
         "active": active,
         "pause": gate("pause", status == "active", "Already paused." if status == "paused" else "The automation has ended."),
-        "resume": gate("resume", status == "paused", "Already running on schedule." if status == "active" else "The automation has ended."),
+        "resume": gate("resume", status in ("paused", "failed"), "Already running on schedule." if status == "active" else "The automation has ended."),
         "run_now": gate("run_now", live and not running, "A run is in progress." if running else "The automation has ended."),
         "stop_current": gate("stop_current", running, "Nothing is running."),
         "revise": gate("revise", True, ""),
@@ -23301,16 +23483,21 @@ def active_short_reason(summary: Mapping[str, Any], reason: str) -> str:
 
 # ------------------------------------------------------ control hints
 
-def _controls_spec_path() -> Path:
-    """The vendored ``automation_controls.json`` (in-repo, installed, or frozen)."""
+def _asset_path(name: str) -> Path:
+    """A vendored asset (in-repo, installed, or frozen)."""
     import sys
 
     frozen_base = getattr(sys, "_MEIPASS", None)
     if frozen_base:
-        candidate = Path(frozen_base) / "abstractassistant" / "assets" / "automation_controls.json"
+        candidate = Path(frozen_base) / "abstractassistant" / "assets" / name
         if candidate.exists():
             return candidate
-    return Path(__file__).resolve().parent.parent / "assets" / "automation_controls.json"
+    return Path(__file__).resolve().parent.parent / "assets" / name
+
+
+def _controls_spec_path() -> Path:
+    """The vendored ``automation_controls.json`` (in-repo, installed, or frozen)."""
+    return _asset_path("automation_controls.json")
 
 
 # The controls' names, hints and run-now glyph: a BYTE-IDENTICAL copy of
@@ -23322,6 +23509,12 @@ def _controls_spec_path() -> Path:
 AUTOMATION_CONTROLS: Dict[str, Any] = json.loads(_controls_spec_path().read_text(encoding="utf-8"))
 CONTROL_HINTS: Dict[str, str] = dict(AUTOMATION_CONTROLS["hints"])
 RUN_NOW_GLYPH: Dict[str, Any] = dict(AUTOMATION_CONTROLS["icons"]["run_now"])
+
+# The words of the Edit form, the Failed group and the live line of a run in progress: a
+# BYTE-IDENTICAL copy of AbstractUIC's canonical `ui-kit/src/automations/automation_edit_words.json`
+# (tests/basic/test_automation_wave_edit.py fails when it drifts). A missing or unreadable copy fails
+# the import, and a missing word fails where it is read: there is no fallback text.
+EDIT_WORDS: Dict[str, Any] = json.loads(_asset_path("automation_edit_words.json").read_text(encoding="utf-8"))
 
 
 # ------------------------------------------------ schedule@2 (round 16, R16.1)
@@ -24227,6 +24420,160 @@ def prepare_workflow_input(schema_response: Mapping[str, Any], supplied: Mapping
     return inputs
 
 
+# ------------------------------------------------ the target's inputs (one place)
+
+#: Keys the gateway derives from a workspace payload when it stores a definition: dropped on every change.
+WORKSPACE_DERIVED_KEYS = ("workspace_access_mode", "workspace_allowed_paths")
+
+
+def _is_workspace_payload(value: Any) -> bool:
+    return isinstance(value, Mapping) and isinstance(value.get("folders"), list)
+
+
+def workspace_payload(value: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The stored shape ``{posture, default_mode, folders: [{path, mode}]}`` (None stays None)."""
+    if value is None:
+        return None
+    return {
+        "posture": str(value.get("posture") or ""),
+        "default_mode": str(value.get("default_mode") or "rw"),
+        "folders": [{"path": str(r.get("path") or ""), "mode": str(r.get("mode") or "")} for r in value.get("folders") or []],
+    }
+
+
+def automation_workspace(definition: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The definition's ``target.input_data.workspace`` or None ("Use my default")."""
+    target = (definition or {}).get("target") if isinstance(definition, Mapping) else None
+    data = target.get("input_data") if isinstance(target, Mapping) else None
+    value = data.get("workspace") if isinstance(data, Mapping) else None
+    return workspace_payload(value) if _is_workspace_payload(value) else None
+
+
+def with_workspace(input_data: Optional[Mapping[str, Any]], value: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
+    """``input_data`` with this payload (None = removed: "Use my default"); the derived keys are dropped."""
+    out = dict(input_data or {})
+    for key in WORKSPACE_DERIVED_KEYS:
+        out.pop(key, None)
+    if value is None:
+        out.pop("workspace", None)
+    else:
+        out["workspace"] = workspace_payload(value)
+    return out
+
+
+def with_target_tools(target: Mapping[str, Any], tools: Optional[List[str]]) -> Dict[str, Any]:
+    """``target`` offering ``tools`` (``input_data.tools`` and ``_runtime.allowed_tools``); None =
+    the workflow's own defaults (both removed). Never mutates ``target``."""
+    result = copy.deepcopy(dict(target))
+    data = result.setdefault("input_data", {})
+    if tools is None:
+        data.pop("tools", None)
+        runtime = data.get("_runtime")
+        if isinstance(runtime, dict):
+            runtime.pop("allowed_tools", None)
+    else:
+        data["tools"] = list(tools)
+        data.setdefault("_runtime", {})["allowed_tools"] = list(tools)
+    return result
+
+
+def retarget_input(data: Mapping[str, Any]) -> Dict[str, Any]:
+    """The inputs a run keeps when the automation moves to another workflow (the kit's
+    ``retargetAutomationInput``): the portable agent settings only; a different workflow owns
+    its own input defaults. ``_runtime`` is written only when something in it is kept."""
+    keys = ("prompt", "tools", "provider", "model", "temperature", "seed", "max_iterations", "max_in_tokens", "system", "_limits")
+    out = {key: copy.deepcopy(data[key]) for key in keys if key in data}
+    runtime = data.get("_runtime")
+    if isinstance(runtime, Mapping):
+        allowed = ("allowed_tools", "provider", "model", "thinking", "speculation", "stream")
+        kept = {key: copy.deepcopy(runtime[key]) for key in allowed if key in runtime}
+        if kept:
+            out["_runtime"] = kept
+    return out
+
+
+# ---------------------------------------- the model an automation runs on
+
+MODEL_HALF_PAIR_ERROR: str = EDIT_WORDS["edit"]["model_half_pair"]
+
+
+def _model_text(value: Any) -> str:
+    if isinstance(value, bool):
+        return ""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        return str(int(value)) if value.is_integer() else repr(value)
+    return ""
+
+
+def automation_model_from(input_data: Any) -> Dict[str, Any]:
+    """THE one reading of an automation's model choice in ``definition.target.input_data`` (the kit's
+    ``automationModelFrom``, every case of ``automation_model_cases.json``): provider/model from
+    ``provider``/``model``, else ``_runtime.provider``/``_runtime.model``, only as a pair (half a pair
+    reads as nothing chosen); ``reasoning`` from ``_runtime.thinking``; ``speculation`` (MTP) from
+    ``_runtime.speculation`` as stored. ``{"provider": "", "model": ""}`` = nothing chosen."""
+    data = input_data if isinstance(input_data, Mapping) else {}
+    rt = data.get("_runtime")
+    runtime = rt if isinstance(rt, Mapping) else {}
+    provider = _model_text(data.get("provider")) or _model_text(runtime.get("provider"))
+    model = _model_text(data.get("model")) or _model_text(runtime.get("model"))
+    pair = bool(provider and model)
+    out: Dict[str, Any] = {"provider": provider if pair else "", "model": model if pair else ""}
+    reasoning = _model_text(runtime.get("thinking"))
+    if reasoning:
+        out["reasoning"] = reasoning
+    if "speculation" in runtime:
+        out["speculation"] = copy.deepcopy(runtime["speculation"])
+    return out
+
+
+def with_automation_model(input_data: Mapping[str, Any], value: Mapping[str, Any]) -> Dict[str, Any]:
+    """``input_data`` with the model choice written where `automation_model_from` reads it (the
+    kit's ``withAutomationModel``): the pair at BOTH ``provider``/``model`` and
+    ``_runtime.provider``/``_runtime.model``, ``_runtime.thinking``, ``_runtime.speculation``
+    (False = MTP off), values as given. An unset value (missing, None, "") REMOVES its key at both
+    levels, and an emptied ``_runtime`` is removed. Half a pair raises ValueError. Never mutates."""
+    provider, model = value.get("provider"), value.get("model")
+    if bool(provider) != bool(model):
+        raise ValueError(MODEL_HALF_PAIR_ERROR)
+    out = copy.deepcopy(dict(input_data))
+    rt = out.get("_runtime")
+    runtime: Dict[str, Any] = dict(rt) if isinstance(rt, Mapping) else {}
+
+    def put(target: Dict[str, Any], key: str, v: Any) -> None:
+        if v is None or (isinstance(v, str) and v == ""):
+            target.pop(key, None)
+        else:
+            target[key] = copy.deepcopy(v)
+
+    put(out, "provider", provider)
+    put(out, "model", model)
+    put(runtime, "provider", provider)
+    put(runtime, "model", model)
+    put(runtime, "thinking", value.get("reasoning"))
+    put(runtime, "speculation", value.get("speculation"))
+    if runtime:
+        out["_runtime"] = runtime
+    else:
+        out.pop("_runtime", None)
+    return out
+
+
+def _model_key(value: Mapping[str, Any]) -> str:
+    """The comparable form of a model choice: the values the mapping would write (the kit's ``modelKey``)."""
+    return json.dumps(
+        [value.get("provider") or "", value.get("model") or "", value.get("reasoning") or "", value.get("speculation")],
+        sort_keys=True,
+    )
+
+
+#: `revise_changes`: a field the form did not offer (nothing to compare, nothing written).
+UNCHANGED: Any = object()
+
+
 def revise_changes(
     summary: Mapping[str, Any],
     *,
@@ -24238,18 +24585,35 @@ def revise_changes(
     notify_email: Optional[bool] = None,
     email_recipients: Optional[Tuple[str, str]] = None,
     calendar: Optional[ScheduleWhen] = None,
+    schedule_kind: Optional[str] = None,
+    prompt: Optional[str] = None,
+    tool_modes: Optional[Mapping[str, str]] = None,
+    tools: Any = UNCHANGED,
+    model: Optional[Mapping[str, Any]] = None,
+    retarget: Optional[Mapping[str, Any]] = None,
+    workspace: Any = UNCHANGED,
 ) -> Tuple[Optional[Dict[str, Any]], List[str]]:
-    """Only the fields that changed (``None`` when nothing did), or errors.
+    """The WHOLE ``PATCH /automations/{id}`` of the Edit form (the kit's ``reviseChanges``): only
+    the fields that changed (``None`` when nothing did), or errors.
+
     A new interval keeps the rest of the trigger config (the server mints a
     new binding and re-anchors so no past tick fires); for ``email.received@1``
     the old ``start_at`` is dropped so the revised trigger never re-reads mail,
-    and the interval is at least 60 s. With the committed ``definition``,
-    ``notify_email`` and ``email_recipients`` update result delivery in ``notify``."""
+    and the interval is at least 60 s. ``schedule_kind`` (every | daily | weekly |
+    monthly) different from the stored one writes ``schedule@2`` with the new rule
+    (``every``, or ``calendar``) plus the kept ``time_zone`` / ``count`` / ``until``;
+    ``start_at`` and ``anchor`` are never carried. With the committed ``definition``,
+    ``notify_email`` and ``email_recipients`` update result delivery in ``notify``,
+    and the target is built here from what the form holds: per-tool ``tool_modes``
+    (else the ``tools`` allow-list), the task (``prompt``), the ``model`` the person
+    chose (`automation_model_from`'s shape; None = not chosen), another workflow
+    (``retarget``: the new ``{bundle_ref, flow_id}`` / ``{flow_id: "@default", interface}``)
+    and the Workspaces value (``workspace``)."""
     errors: List[str] = []
     changes: Dict[str, Any] = {}
     name = str(title or "").strip()
     if not name:
-        errors.append("Title is required.")
+        errors.append(EDIT_WORDS["edit"]["title_required"])
     elif len(name) > 120:
         errors.append("Title is at most 120 characters.")
     elif name != summary.get("title"):
@@ -24258,7 +24622,29 @@ def revise_changes(
     config = trigger.get("config") if isinstance(trigger.get("config"), Mapping) else {}
     email_trigger = is_email_trigger(trigger)
     before = config.get("every") if trigger.get("source_id") == "schedule" or email_trigger else None
-    if every is not None and every != before:
+    before_kind = schedule_kind_of(trigger)
+    kind_changed = schedule_kind is not None and before_kind is not None and schedule_kind != before_kind
+    if kind_changed:
+        # A change of kind (spec E): schedule@2 with the new rule plus the kept time zone and
+        # limits; never the old start_at / anchor (the gateway re-anchors from the save).
+        kept = {k: config[k] for k in ("time_zone", "count", "until") if k in config}
+        if schedule_kind == "every":
+            if every is None or parse_duration(every) is None:
+                errors.append("Interval must be a whole number of minutes, hours or days (e.g. 30m, 8h, 7d).")
+            else:
+                changes["trigger"] = {"source_id": "schedule", "source_version": SCHEDULE_VERSION,
+                                      "config": {"kind": "every", "every": every, **kept}}
+        elif schedule_kind in CALENDAR_KINDS and calendar is not None and calendar.kind == schedule_kind:
+            rule, rule_errors = calendar_config(calendar)
+            errors.extend(rule_errors)
+            if not rule_errors:
+                changes["trigger"] = {"source_id": "schedule", "source_version": SCHEDULE_VERSION, "config": {**rule, **kept}}
+        else:
+            raise ValueError(f"revise_changes: schedule kind {schedule_kind!r} needs its rule (calendar={calendar!r})")
+    # An interval is read only for the interval kind (or a kind Edit does not change): a value left
+    # in the hidden interval field is never written onto a calendar rule.
+    interval_kind = schedule_kind in (None, "every")
+    if every is not None and every != before and not kind_changed and interval_kind:
         if parse_duration(every) is None:
             errors.append("Interval must be a whole number of minutes, hours or days (e.g. 30m, 8h, 7d).")
         elif email_trigger and (_duration_seconds(every) or 0) < EMAIL_MIN_EVERY_SECONDS:
@@ -24272,7 +24658,7 @@ def revise_changes(
                 "source_version": trigger.get("source_version"),
                 "config": new_config,
             }
-    if calendar is not None and is_schedule_v2(trigger):
+    if calendar is not None and is_schedule_v2(trigger) and not kind_changed:
         before_rule = calendar_when_from(config)
         if before_rule is not None and calendar != before_rule:
             rule, rule_errors = calendar_config(calendar)
@@ -24299,9 +24685,84 @@ def revise_changes(
         errors.extend(rcpt_errors)
         if not rcpt_errors and (bool(notify_email) != notify_emails(definition.get("notify")) or wanted != current):
             changes["notify"] = notify_for(bool(notify_email), wanted)
+    target = copy.deepcopy(dict(definition.get("target") or {})) if definition is not None else None
+    before_model = automation_model_from((target or {}).get("input_data")) if target is not None else None
+    model_changed = model is not None and before_model is not None and _model_key(model) != _model_key(before_model)
+    if model_changed and bool(model.get("provider")) != bool(model.get("model")):
+        errors.append(MODEL_HALF_PAIR_ERROR)
+    target_input = (target or {}).get("input_data")
+    before_prompt = target_input.get("prompt") if isinstance(target_input, Mapping) else None
+    if prompt is not None and isinstance(before_prompt, str) and not str(prompt).strip():
+        errors.append(EDIT_WORDS["edit"]["task_required"])  # the kit's rule: a task cannot be emptied
+    if summary.get("flow_missing") is True and target is not None and retarget is None:
+        # Spec D: the pinned flow is not installed; resending it is a 422, so Save needs another one.
+        errors.append(EDIT_WORDS["edit"]["flow_not_installed"])
     if errors:
         return None, errors
+    if target is not None:
+        _revise_target(changes, definition or {}, target, prompt=prompt, tool_modes=tool_modes, tools=tools,
+                       model=model if model_changed else None, retarget=retarget, workspace=workspace)
     return (changes or None), []
+
+
+def _revise_target(
+    changes: Dict[str, Any],
+    definition: Mapping[str, Any],
+    target: Dict[str, Any],
+    *,
+    prompt: Optional[str],
+    tool_modes: Optional[Mapping[str, str]],
+    tools: Any,
+    model: Optional[Mapping[str, Any]],
+    retarget: Optional[Mapping[str, Any]],
+    workspace: Any,
+) -> None:
+    """The target half of `revise_changes`, merged into ``changes`` in one order: the tools, the
+    task, the model, another workflow, the Workspaces value. Each step builds on the target the
+    previous ones wrote (else the definition's)."""
+
+    def base(keys: Tuple[str, ...]) -> Dict[str, Any]:
+        return changes.get("target") or {key: copy.deepcopy(target[key]) for key in keys if key in target}
+
+    if tool_modes is not None and dict(tool_modes) != automation_tool_modes(definition, list(tool_modes)):
+        # Per-tool Off / Ask / Auto: the offered tools and the definition's own approvals.
+        changes.update(tool_mode_changes({**dict(definition), "target": target}, tool_modes))
+    elif tools is not UNCHANGED and tools != target_tool_names(target):
+        moved = with_target_tools(target, tools)
+        changes["target"] = {key: moved[key] for key in ("bundle_ref", "flow_id", "input_data") if key in moved}
+    data = target.get("input_data") if isinstance(target.get("input_data"), Mapping) else {}
+    before_prompt = data.get("prompt")
+    text = str(prompt or "").strip()
+    if prompt is not None and isinstance(before_prompt, str) and text and text != before_prompt.strip():
+        current = base(("bundle_ref", "flow_id", "interface", "input_data"))
+        changes["target"] = {**current, "input_data": {**(current.get("input_data") or {}), "prompt": text}}
+    if model is not None:
+        current = base(("bundle_ref", "flow_id", "input_data"))
+        changes["target"] = {**current, "input_data": with_automation_model(current.get("input_data") or {}, model)}
+    if retarget is not None:
+        current_input = (changes.get("target") or target).get("input_data") or {}
+        changes["target"] = {**copy.deepcopy(dict(retarget)), "input_data": retarget_input(current_input)}
+    if workspace is not UNCHANGED and (retarget is not None or workspace != automation_workspace(definition)):
+        # The Workspaces section's value rides the same revision (target.input_data.workspace); after
+        # a move to another workflow (which keeps the portable inputs only) it is written again.
+        current = base(("bundle_ref", "flow_id", "input_data"))
+        changes["target"] = {**current, "input_data": with_workspace(current.get("input_data") or {}, workspace)}
+
+
+def schedule_kind_of(trigger: Any) -> Optional[str]:
+    """The Edit form's kind of a stored trigger: "every" for a fixed interval (schedule@1, or
+    schedule@2 ``kind: every``), "daily" / "weekly" / "monthly" for a calendar rule; None for
+    anything Edit does not change the kind of (an email check, an event, a one-shot)."""
+    t = trigger if isinstance(trigger, Mapping) else {}
+    if t.get("source_id") != "schedule":
+        return None
+    config = t.get("config") if isinstance(t.get("config"), Mapping) else {}
+    if is_schedule_v2(t):
+        kind = config.get("kind")
+        if kind in CALENDAR_KINDS:
+            return str(kind)
+        return "every" if kind == "every" and isinstance(config.get("every"), str) else None
+    return "every" if isinstance(config.get("every"), str) else None
 
 
 # ------------------------------------------------ the automation as a chat
@@ -24464,6 +24925,37 @@ def next_run_chip(summary: Mapping[str, Any], *, now: Optional[datetime] = None)
     chip = f"{head} · {clock}" if clock else head
     served = format_served_local(summary.get("next_run_local"), summary.get("time_zone"))
     return chip, (f"Next scheduled run: {served}" if served else "Next scheduled run")
+
+
+def next_run_label(summary: Mapping[str, Any], *, now: Optional[datetime] = None) -> str:
+    """The next run as the kit's ``nextRunLabel`` says it: the served ``next_run_local`` and how
+    far the served ``next_run_at`` is ("2026-11-29 08:00 Europe/Paris (in 3 h)"); otherwise why
+    there is none ("none while paused", "when something new arrives", "when someone presses Run
+    now", "none scheduled"). Nothing is computed from a clock but the distance."""
+    served = format_served_local(summary.get("next_run_local"), summary.get("time_zone"))
+    when = _parse_ts(summary.get("next_run_at"))
+    if served and when is not None:
+        delta = (when - (now or datetime.now(timezone.utc))).total_seconds()
+        return f"{served} ({'due now' if delta < 60 else 'in ' + relative_span(delta)})"
+    status = summary.get("status")
+    trigger = summary.get("trigger") if isinstance(summary.get("trigger"), Mapping) else {}
+    if status == "paused":
+        return "none while paused"
+    if status == "active" and trigger and is_event_trigger(trigger):
+        return "when something new arrives"
+    if status == "active" and trigger.get("source_id") == "manual":
+        return "when someone presses Run now"
+    return "none scheduled"
+
+
+def restarted_notice(summary: Mapping[str, Any], *, now: Optional[datetime] = None) -> str:
+    """What a stopped automation's Restart says once the gateway has taken it (the kit's
+    ``useAutomationNoticeAction``): "Back on. Next run: <next run>." when the refreshed summary is
+    active, "Back on." until then."""
+    words = EDIT_WORDS["failed"]
+    if summary.get("status") != "active":
+        return str(words["back_on"])
+    return str(words["restarted"]).replace("{when}", next_run_label(summary, now=now))
 
 
 def context_mode_text(summary: Mapping[str, Any]) -> str:
