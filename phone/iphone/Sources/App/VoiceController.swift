@@ -359,6 +359,9 @@ private final class OutputLevels: @unchecked Sendable {
                         guard let wav = try retry.admit(wav: raw) else { continue }    // sound already here
                         try enqueue(wav)
                     }
+                    // A cancelled stream ends without throwing. This reading is then over, and the piece
+                    // index below belongs to the reading that replaced it.
+                    if Task.isCancelled || epoch != generation { return nil }
                     break
                 } catch {
                     if Task.isCancelled || error is CancellationError || epoch != generation { return nil }

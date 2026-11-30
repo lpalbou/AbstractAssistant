@@ -646,8 +646,10 @@ final class PhoneUITests: XCTestCase {
         capture(app, "Repeated keyboard submission — following resumes")
     }
 
+    /// `--speech-hold-fixture`: the first transcription never answers, so the cancelling tap has no
+    /// clock to beat; the second one answers after the delay fixture's 4 s.
     @MainActor func testTranscriptionOrbCancelsPendingSpeechAndReturnsToEditableReview() throws {
-        let app = XCUIApplication(); app.launchArguments = ["--demo", "--ui-test", "--voice-fixture", "--speech-delay-fixture"]; app.launch()
+        let app = XCUIApplication(); app.launchArguments = ["--demo", "--ui-test", "--voice-fixture", "--speech-delay-fixture", "--speech-hold-fixture"]; app.launch()
         let orb = app.buttons["voice.orb"]
         XCTAssertTrue(orb.waitForExistence(timeout: 10)); orb.tap()
         let transcribing = app.buttons.matching(NSPredicate(format: "identifier == 'voice.orb' AND label == 'Transcribing. Tap to cancel'")).firstMatch
@@ -666,8 +668,12 @@ final class PhoneUITests: XCTestCase {
         capture(app, "STT — successful result remains an editable draft")
     }
 
+    /// `--speech-hold-fixture`: the first speech request never answers, so the orb is still preparing
+    /// when the cancelling tap lands, however slow the machine (with the 4 s delay alone the reading
+    /// had started before a slow runner's tap, which then opened the microphone: run 46326632345).
+    /// The second request answers after the delay fixture's 4 s.
     @MainActor func testSpeechPreparationOrbCancelsWithoutStartingMicrophoneAndCanPlayAgain() throws {
-        let app = XCUIApplication(); app.launchArguments = ["--demo", "--ui-test", "--history-fixture", "--speech-delay-fixture", "--screen", "history"]; app.launch()
+        let app = XCUIApplication(); app.launchArguments = ["--demo", "--ui-test", "--history-fixture", "--speech-delay-fixture", "--speech-hold-fixture", "--screen", "history"]; app.launch()
         let reader = app.buttons["Read answer aloud"].firstMatch
         XCTAssertTrue(reader.waitForExistence(timeout: 15)); reader.tap()
         let preparing = app.buttons.matching(NSPredicate(format: "identifier == 'voice.orb' AND label == 'Preparing speech. Tap to cancel'")).firstMatch
@@ -1270,15 +1276,30 @@ final class PhoneUITests: XCTestCase {
         capture(app, "Gateway-disabled tool")
         searchTools(app, for: "No such tool"); XCTAssertTrue(app.staticTexts["No tools match your search."].waitForExistence(timeout: 5))
     }
-    /// Scrolls the screen's list in short drags until `element` is on screen: down the list while it is
-    /// below the middle or not rendered yet (a Form renders only the rows near the screen), else up.
+    /// Scrolls the screen's list in short drags until `element` is on screen, between the navigation
+    /// bar and the keyboard (or the screen's end): down the list while it is below the middle or not
+    /// rendered yet (a Form renders only the rows near the screen), else up.
+    /// Where the element is comes from a snapshot, never from `isHittable`: the app gives a form row a
+    /// new accessibility element when it redraws the row, and a hit-point query caught by that ends
+    /// the test at once ("Failed to determine hittability", upload run 46326632345, where this helper
+    /// asked eleven times a call). A snapshot caught by a redraw throws, and the row is read again.
     @MainActor private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
-        for _ in 0..<10 where !element.isHittable {
-            let below = !element.exists || element.frame.midY > app.frame.midY
+        let screen = app.frame, bars = app.navigationBars, keyboard = app.keyboards.firstMatch
+        let top = bars.count > 0 ? bars.element(boundBy: bars.count - 1).frame.maxY : screen.minY   // the front screen's bar
+        for _ in 0..<12 {
+            var below = true
+            if element.exists {
+                guard let frame = try? element.snapshot().frame else { continue }
+                // A keyboard on its way out may be gone before it is read: then nothing covers the list.
+                let keys = keyboard.exists ? (try? keyboard.snapshot().frame) : nil
+                let end = min(screen.maxY, keys.flatMap { $0.height > 0 ? $0.minY : nil } ?? screen.maxY)
+                if frame.height > 0, frame.minY >= top, frame.maxY <= end { return }
+                below = frame.midY > screen.midY
+            }
             let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: below ? 0.7 : 0.3))
             start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: below ? -160 : 160)))
         }
-        XCTAssertTrue(element.isHittable, "\(element) is not on screen")
+        XCTFail("\(element) is not on screen")
     }
     @MainActor private func searchTools(_ app: XCUIApplication, for text: String) {
         let field = app.searchFields.firstMatch
@@ -1344,7 +1365,7 @@ final class PhoneUITests: XCTestCase {
         XCTAssertTrue((budget.value as? String ?? "").contains("50,000"))
         reveal(create, in: app); XCTAssertTrue(create.isEnabled)
         capture(app, "Inherited history budget")
-        XCTAssertTrue(create.isHittable); create.tap()
+        create.tap()                                         // on screen (reveal); the tap itself fails if it cannot land
         XCTAssertTrue(app.staticTexts["My inherited history briefing"].firstMatch.waitForExistence(timeout: 20))
     }
     @MainActor func testAutomationCanConfigureANonAssistantWorkflowWithMintCreateAction() throws {

@@ -225,6 +225,20 @@ public actor MockGatewayClient: GatewayClient {
     /// How long a failing request that sent sound stays quiet before it breaks (a link going silent).
     nonisolated(unsafe) public static var stalledVoiceStall: Duration = ProcessInfo.processInfo.arguments.contains("--stalled-voice-midpiece") ? .milliseconds(2500) : .zero
     private static let stalledVoiceLock = NSLock()
+    /// `--speech-hold-fixture` (the iPhone's UI tests): the first speech request and the first
+    /// transcription never answer; each ends when the app cancels it. A test can then cancel a
+    /// pending speech or transcription whenever it gets there, with no clock to beat (a 4 s
+    /// preparation was over before a slow runner's tap, 2026-11-30). Later requests answer as usual.
+    nonisolated(unsafe) private static var heldRequests: Set<String> = []
+    private static let heldRequestsLock = NSLock()
+    /// True once per `kind` ("speech", "transcription") while the fixture is on.
+    private nonisolated static func holdsFirstRequest(_ kind: String) -> Bool {
+        let args = ProcessInfo.processInfo.arguments
+        guard args.contains("--ui-test"), args.contains("--speech-hold-fixture") else { return false }
+        return heldRequestsLock.withLock { heldRequests.insert(kind).inserted }
+    }
+    /// Returns only by throwing, when the task is cancelled.
+    private nonisolated static func untilCancelled() async throws { while true { try await Task.sleep(for: .seconds(3600)) } }
     #endif
     private let mediaImage: Data?
     private let mediaVoice: Data?
@@ -1077,6 +1091,9 @@ public actor MockGatewayClient: GatewayClient {
     public func transcribe(wav: Data, sessionId: String) async throws -> String { try await transcribe(wav: wav, sessionId: sessionId, model: nil) }
     public func transcribe(wav: Data, sessionId: String, model: TranscriptionChoice?) async throws -> String {
         guard world == .watch else {
+            #if DEBUG
+            if Self.holdsFirstRequest("transcription") { try await Self.untilCancelled() }
+            #endif
             try await Task.sleep(for: .seconds(max(0.9, speechPreparationDelay)))
             return "Help me make room for focused work this week"
         }
@@ -1116,6 +1133,14 @@ public actor MockGatewayClient: GatewayClient {
         }
         #endif
         guard world == .watch else {
+            #if DEBUG
+            if Self.holdsFirstRequest("speech") {
+                return AsyncThrowingStream { continuation in
+                    let task = Task { do { try await Self.untilCancelled() } catch { continuation.finish(throwing: error) } }
+                    continuation.onTermination = { _ in task.cancel() }
+                }
+            }
+            #endif
             let delay = speechPreparationDelay
             return AsyncThrowingStream { continuation in
                 let task = Task {
