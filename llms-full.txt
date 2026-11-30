@@ -5547,6 +5547,7 @@ listed in the repository’s [Changelog](../../CHANGELOG.md).
 ### Fixed
 
 - Connectivity errors can suggest that the gateway's Mac is asleep. Offline-device, certificate, configuration and decoding failures keep their own error message.
+- Reading another answer aloud while the first one's speech is still arriving plays it from its start. It could end at once without a sound, or begin partway through.
 
 ### Added
 

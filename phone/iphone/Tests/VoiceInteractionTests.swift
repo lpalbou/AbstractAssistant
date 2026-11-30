@@ -374,6 +374,25 @@ final class VoiceInteractionTests: XCTestCase {
         XCTAssertTrue(voice.speaking); XCTAssertNil(voice.error)
         voice.stop(); XCTAssertFalse(voice.preparing); XCTAssertFalse(voice.speaking)
     }
+    /// A reading started while the previous one's speech is still arriving plays, from its start. The
+    /// first stream stays open between its two chunks (the delay), and the second reading starts
+    /// there. Cancelled in mid-stream, the first reading's task used to move the piece index of the
+    /// reading that replaced it: the new one ended at once, in silence (pull request 63, run
+    /// 46341233916, where the test above met that moment on a slow runner).
+    @MainActor func testAReadingStartedWhileAnotherIsStillArrivingPlays() async throws {
+        let voice = VoiceController(configureAudio: false); defer { voice.stop() }
+        func waitFor(_ predicate: () -> Bool) async throws {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(6))
+            while !predicate(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertTrue(predicate())
+        }
+        voice.read("First sample", client: MockGatewayClient(world: .phone, speechPreparationDelay: 0.7), scope: .run("test"), messageID: "first")
+        try await waitFor { voice.speaking && !voice.preparing }        // its first chunk plays; the stream is still open
+        voice.read("Second sample", client: MockGatewayClient(world: .phone), scope: .run("test"), speed: 1.5, messageID: "second")
+        try await waitFor { !voice.preparing }
+        XCTAssertTrue(voice.speaking, "the reading that replaced another one ended without playing")
+        XCTAssertEqual(voice.readingID, "second"); XCTAssertEqual(voice.playbackRate, 1.5, accuracy: 0.001); XCTAssertNil(voice.error)
+    }
     @MainActor func testActualWAVPlaybackDrivesTheMeterAndStopsCleanly() async throws {
         let voice = VoiceController()
         defer { voice.stop() }
