@@ -1,4 +1,4 @@
-import {WorkflowChat, useWorkflowSession, conversationSnapshot, useAvatarConversationPreferences, playConversationCue, conversationReply, presentInteraction, chatAuthorOf, mentionResend, type ChatAuthor, type ChatMentionCandidate, type ChatMentionSent, type ChatMentionsUnsent, type ChatMessageMention, type MentionResend} from "../vendor/abstractchat/conversation.js";
+import {WorkflowChat, useWorkflowSession, conversationSnapshot, useAvatarConversationPreferences, playConversationCue, conversationReply, presentInteraction, chatAuthorOf, mentionResend, type ChatAuthor, type ChatMentionCandidate, type ChatMentionSent, type ChatMentionsUnsent, type ChatMessageMention, type MentionResend, type WorkflowChatSend} from "../vendor/abstractchat/conversation.js";
 import "../vendor/abstractchat/conversation.css";
 import { SessionReadMarker, sessionContentRevision, sessionReadTarget, sessionOpeningReceipts, type SessionReceipt, type SessionActivity } from "../vendor/abstractsessions/session_cards.js";
 /**
@@ -57,6 +57,8 @@ import { MENTIONS_UNAVAILABLE, deliverMentions, entityCandidates, entityMentionC
 import { mentionCard } from "./MentionCard";
 import { VoiceStage, Orb } from "./VoiceStage";
 import type { AssistantPreferences } from "./useAssistantPreferences";
+import { LostSendNotes, type LostSend } from "./LostSendNote";
+import { dictationTurn, lostReason } from "./send_paths";
 
 export function mintSessionId(): string {
   // The desktop mints `sess_<uuid hex>` (core/session_index.py); the gateway learns the id
@@ -119,12 +121,24 @@ export function Workspace(props: {
   onTurnEnded: () => void;
   onSignedOut: () => void;
   readScope: string;
+  /** Earlier errors shown (the app's one choice, `useShowErrors`). */
+  showErrors: boolean;
+  onShowErrorsChange: (show: boolean) => void;
+  /** A send that failed after this view was left: the app keeps it (`LostSendNote`). */
+  onSendLost: (text: string, reason: string) => void;
+  /** Such messages, from any page, one each: shown under this conversation. */
+  lostSends: readonly LostSend[];
+  onDismissLostSend: (key: string) => void;
+  /** A message went: a kept copy of the same words here is no longer lost. */
+  onSendWent: (text: string) => void;
+  /** Words to put back in the message box when the view opens (a lost message's "Open it"). */
+  restoredDraft?: string;
   sessionActivity?: SessionActivity;
   canConsume: boolean;
   onRead: (receipt: SessionReceipt) => void;
 }) {
   const { client, host } = props;
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(props.restoredDraft ?? "");
   const avatarPreferences = useAvatarConversationPreferences(`abstractassistant:${props.readScope}`);
   const avatarMode = avatarPreferences.mode === "avatar";
   const [replyContext, setReplyContext] = useState<ChatMessage | null>(null);
@@ -303,9 +317,10 @@ export function Workspace(props: {
     names.catch(() => { if (entityNames.current === names) entityNames.current = null; });
     return names.then((list) => matchCandidates(list, query));
   }, [client]);
-  // The conversation a first pick counts in: fixed for this view, so a new chat's first send
-  // (which mints its session id) does not repeat the notice.
-  const [mentionScope] = useState(() => props.sessionId || `new:${mintSessionId()}`);
+  // The conversation's identity for the kit (`conversationKey`: where a first pick's notice counts
+  // and where a message that could not be sent stays): fixed for this view, so a new chat's first
+  // send (which mints its session id) is the same conversation.
+  const [conversationKey] = useState(() => props.sessionId || `new:${mintSessionId()}`);
   // A sentence about the mentions just sent; typing the next message dismisses it.
   const [mentionStatus, setMentionStatus] = useState("");
   const [mentionRouteMissing, setMentionRouteMissing] = useState(false);
@@ -378,6 +393,9 @@ export function Workspace(props: {
   const send = useCallback(
     async (text: string, ctx?: { signal?: AbortSignal; mentions?: readonly ChatMentionSent[] }): Promise<ChatMentionsUnsent | undefined> => {
       const mentions = ctx?.mentions ?? [];
+      // The box is emptied only while it still holds these words: a Retry of a message that could
+      // not be sent never erases what the person has typed since.
+      const clearSent = () => setDraft((current) => (current.trim() === text.trim() ? "" : current));
       voiceRef.current.stop_tts();
       setMentionStatus("");
       // The same words again, with chips, after a stop: only those mentions, nothing else. A message
@@ -387,7 +405,7 @@ export function Workspace(props: {
       const again = held && held.sid === ensureSession() && !mentions.some((m) => m.kind === "agent") ? mentionResend(held.resend, text, mentions) : null;
       if (held && again) {
         const unsent = await sendMentions(held.sid, held.turn, held.resend.text, again, ctx?.signal, held.message);
-        if (mounted.current && !unsent.length) setDraft("");
+        if (mounted.current && !unsent.length) clearSent();
         return unsentResult(unsent);
       }
       if (busy) {
@@ -401,7 +419,7 @@ export function Workspace(props: {
           if (answer?.accepted === false) throw new Error("Your message was not accepted. Please try again.");
         }
         if (!mounted.current) return;
-        setDraft(""); setReplyContext(null);
+        clearSent(); setReplyContext(null);
         setNotice("Sent. Your message is available to the assistant.");
         // Guidance (or an answer) starts no turn: its mentions name no `repeat_of` (`mentionTurn`).
         if (mentionedEntities(mentions).length) return unsentResult(await sendMentions(ensureSession(), mentionTurn({ steered: props.runId }), text, mentions, ctx?.signal));
@@ -414,8 +432,8 @@ export function Workspace(props: {
         client.accountPreferences(),
         client.discoveryTools(),
       ]);
+      // Leaving the view is not cancelling: the message still goes (only this view's updates stop).
       const start = selectWorkflow(bundles, prefs);
-      if (!mounted.current) return;
       const image = refs.find((r) => String(r.content_type || "").startsWith("image/"));
       // The tools the gateway offers (the kit's plan, backlog 0033). No layer of the person's
       // own yet, so approvals follow the gateway's defaults (its grant at run start).
@@ -423,7 +441,8 @@ export function Workspace(props: {
       // The chips ride the start (`mentions`, `@agent` as "agent"). Entities without `@agent`: the
       // gateway starts no agent run. With it, the agent is told they answer for themselves.
       const mentioned = startRunMentions(mentions);
-      // Never retried here: a failure keeps the draft and says why; the person resends.
+      // Never retried here: a failure rejects, and the kit keeps the message in the thread as
+      // "Not sent" with the reason and Retry.
       const started = await client.startRun(
         start.source === "gateway_default"
           ? { flow_id: "@default", interface: start.interface, session_id: sid, input_data, ...(avatarMode ? { conversation: true } : {}), ...mentioned }
@@ -438,7 +457,7 @@ export function Workspace(props: {
         notAddressed.current.add(started.turn_id);
         if (!mounted.current) return;
         uploads.clear();
-        setDraft("");
+        clearSent();
         setNotice("");
         const turn = mentionTurn({ unaddressed: started.turn_id, after: props.runId });
         // No `runId` on the words: the kit reads a run's input for each one (`kept` folds instead).
@@ -453,7 +472,7 @@ export function Workspace(props: {
       if (!mounted.current) return;
       startedHere.current = run_id;
       uploads.clear();
-      setDraft("");
+      clearSent();
       setNotice("");
       props.onStarted(run_id, sid);
       if (mentionedEntities(mentions).length) return unsentResult(await sendMentions(sid, mentionTurn({ started: run_id }), text, mentions, ctx?.signal));
@@ -462,6 +481,21 @@ export function Workspace(props: {
     // sendMentions reads refs, state setters, the client and the transport.
     [client, transport, ensureSession, uploads, props, busy, avatarMode, interaction, replyContext, controller, snapshot.view],
   );
+
+  // The kit shows "Not sent" only while this view is mounted: a send that fails after the person
+  // left it (another conversation opened) goes to the app, which keeps it reachable. A send the kit
+  // aborted on leaving (`AbortError`) was not refused.
+  const sendHere = async (text: string, ctx?: { signal?: AbortSignal; mentions?: readonly ChatMentionSent[] }) => {
+    try {
+      const result = await send(text, ctx);
+      props.onSendWent(text);
+      return result;
+    } catch (error) {
+      const lost = lostReason(error, mounted.current);
+      if (lost !== null) props.onSendLost(text, lost);
+      throw error;
+    }
+  };
 
   // Who answered: the gateway's turn `author` on every reply (the kit's header) and on every live
   // reply frame; mention answers follow the turn they answer (`repeat_of`).
@@ -490,11 +524,15 @@ export function Workspace(props: {
     playback: voice.tts_playback.status === "playing" && !voice.tts_speaking ? "loading" : voice.tts_playback.status, pending: Boolean(pending && !answeredElsewhere), busy,
     working: messages.some((m) => m.toolActivity?.status === "running"), failed: snapshot.status === "failed", loading: snapshot.loading });
   const focusComposer = () => root.current?.querySelector<HTMLTextAreaElement>("textarea")?.focus();
+  // Dictation that sends at once goes through the chat (panel-chat `sendRef`): a failure is the
+  // chat's "Not sent" with Retry, kept with its conversation; a send it cannot make now (a busy run,
+  // another send in flight) puts the words in the message box.
+  const chatSend = useRef<WorkflowChatSend | null>(null);
   const transcript = (said: string) => {
-    const next = draft.trim() ? `${draft.trim()}\n${said}` : said;
-    setDraft(next);
-    focusComposer();
-    if (props.autoSend && (!busy || avatarMode)) void send(next).catch((err) => setNotice(`Not sent: ${err instanceof Error ? err.message : String(err)}`));
+    const turn = dictationTurn(said, draft, props.autoSend, Boolean(chatSend.current));
+    setDraft(turn.draft);
+    if (turn.send !== null) void chatSend.current?.(turn.send);
+    else focusComposer();
   };
   const playback = () => {
     const current = messages.find((m) => String(m.id || "") === voice.tts_playback.key.replace(/^brief:/, ""));
@@ -538,13 +576,16 @@ export function Workspace(props: {
       messages={withPendingMentions(messages, pendingAnswers && pendingAnswers.anchor === props.runId ? pendingAnswers.entries : [])}
       draft={draft}
       onDraftChange={(next) => { setDraft(next); if (mentionStatus) setMentionStatus(""); }}
-      onSend={send}
+      onSend={sendHere}
+      sendRef={chatSend}
       mentionCandidates={mentionCandidates}
-      mentionSessionKey={mentionScope}
+      conversationKey={conversationKey}
+      showErrors={props.showErrors}
+      onShowErrorsChange={props.onShowErrorsChange}
       mentionStatus={mentionStatus || null}
       mentionsUnavailable={mentionsUnavailable}
       busy={busy}
-      steer={avatarMode && busy ? { modes: ["guide"], onSteer: async (text, _mode, ctx) => ({ ...(await send(text, { mentions: ctx?.mentions ?? [] })), accepted: true }), parked: snapshot.status === "waiting" } : undefined}
+      steer={avatarMode && busy ? { modes: ["guide"], onSteer: async (text, _mode, ctx) => ({ ...(await sendHere(text, { mentions: ctx?.mentions ?? [] })), accepted: true }), parked: snapshot.status === "waiting" } : undefined}
       busyLabel={pending && !answeredElsewhere ? "Waiting for you…" : snapshot.loading ? "Opening…" : presence.pose === "working" ? "Working…" : "Thinking…"}
       onCancel={() => controller.cancel()}
       stopState={snapshot.stop || null}
@@ -575,8 +616,9 @@ export function Workspace(props: {
       }
       toolbar={{ onNewSession: props.onNewChat, copyTranscript: true, exportTranscript: { filename: "conversation.md", heading: props.title } }}
       footer={
-        snapshot.error || outcome || notice || props.eventsNotice || answeredElsewhere || (interaction && deferred === pendingKey) ? (
+        snapshot.error || outcome || notice || props.eventsNotice || answeredElsewhere || props.lostSends.length || (interaction && deferred === pendingKey) ? (
           <div className="aa-chat__notes">
+            {props.lostSends.length ? <LostSendNotes lost={props.lostSends} onDismiss={props.onDismissLostSend} /> : null}
             {outcome ? <p className={`aa-note${snapshot.status === "failed" ? " aa-note--error" : ""}`} role="status">{outcome}</p> : null}
             {snapshot.error ? <p className="aa-note aa-note--error" role="alert">{snapshot.error}</p> : null}
             {notice ? (

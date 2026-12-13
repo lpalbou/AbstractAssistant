@@ -28,7 +28,7 @@ writeFileSync(microphoneFile, wav);
 const json = (body, status = 200) => ({ status, contentType: "application/json", body: JSON.stringify(body) });
 const runs = new Map([["history", { session_id: "history-session", prompt: "An earlier question", answer: "An earlier answer", status: "completed" }]]);
 const sharedReads = new Map();
-const calls = { starts: [], speech: 0, recordings: 0, commands: [] };
+const calls = { starts: [], failedStarts: 0, speech: 0, recordings: 0, commands: [] };
 const report = {};
 const avatarCheck = process.argv.includes("--avatar");
 let failSend = false;
@@ -207,7 +207,7 @@ try {
     else if (path.endsWith("/audio/transcribe")) { await new Promise((r) => setTimeout(r, 250)); result = json({ text: "Words from the virtual microphone" }); }
     else if (path.endsWith("/voice/tts/stream")) { calls.speech++; result = { status: 200, contentType: "application/x-ndjson", body: JSON.stringify({ type: "segment", audio_b64: wav.toString("base64") }) + '\n{"type":"done"}\n' }; }
     else if (path === "gateway/runs/start") {
-      if (failSend) result = json({ detail: "The test Gateway is unavailable" }, 503);
+      if (failSend) { calls.failedStarts++; result = json({ detail: "The test Gateway is unavailable" }, 503); }
       else { calls.starts.push(body); const id = `new-${calls.starts.length}`; runs.set(id, { session_id: body.session_id, prompt: body.input_data.prompt, answer: "A fresh answer", output: { response: "Use the microphone to speak, then review your words." }, status: avatarCheck ? "running" : "completed" }); result = json({ run_id: id }); }
     } else if (path === "gateway/commands") { calls.commands.push(body); result = json({ accepted: true }); }
     else {
@@ -301,14 +301,53 @@ try {
   await page.getByRole("button", { name: "Resume reply", exact: true }).last().click();
   await page.getByRole("heading", { name: "Speaking", exact: true }).waitFor();
   assert.equal(calls.speech, 1, "Resuming must reuse the selected reply audio");
-  // A send failure keeps the draft but still interrupts the previous speech immediately.
+  // A send failure stays in the thread as the person's message, "Not sent" with the gateway's reason
+  // and Retry (panel-chat 0.9.17), the box is emptied, and the previous speech still stops at once.
   failSend = true;
+  const startsBefore = calls.starts.length;
   await page.getByRole("textbox", { name: "Message" }).fill("Keep my draft");
   await page.getByRole("button", { name: "Send", exact: true }).click();
-  await page.getByRole("alert").filter({ hasText: "The test Gateway is unavailable" }).waitFor();
-  assert.equal(await page.getByRole("textbox", { name: "Message" }).inputValue(), "Keep my draft");
+  const unsent = page.locator(".pc-chat-item--unsent").filter({ hasText: "Keep my draft" });
+  await unsent.locator(".pc-chat-unsent__reason").filter({ hasText: "The test Gateway is unavailable" }).waitFor();
+  assert.equal(await page.getByRole("textbox", { name: "Message" }).inputValue(), "");
   assert.equal(await page.getByRole("heading", { name: "Speaking", exact: true }).count(), 0);
-  report.sendStopsSpeechAndKeepsFailedDraft = true;
+  assert.equal(calls.failedStarts, 1);
+  // Retry sends the same words once: refused again, still ONE bubble, never a duplicate.
+  await unsent.locator('[data-action="retry-send"]').click();
+  for (let i = 0; i < 50 && calls.failedStarts < 2; i++) await page.waitForTimeout(100);
+  assert.equal(calls.failedStarts, 2, "Retry sends the message again, once");
+  await unsent.locator('.pc-chat-unsent[data-unsent="failed"]').waitFor();
+  assert.equal(await page.locator(".pc-chat-item--unsent").count(), 1);
+  assert.equal(calls.starts.length, startsBefore);
+  if (shots) await page.screenshot({ path: `${shots}/send-failed.png` });
+  // Delete drops it.
+  await unsent.locator('[data-action="discard-unsent"]').click();
+  await unsent.waitFor({ state: "detached" });
+  report.failedSendKeptWithRetry = true;
+  // Dictation that sends at once goes through the chat (panel-chat sendRef): refused, it is the same
+  // "Not sent" message with Retry (no separate note), and the message box stays empty.
+  await page.getByRole("button", { name: "Assistant settings", exact: true }).click();
+  const autoSendSwitch = page.getByRole("switch", { name: "Send what you say automatically" });
+  await autoSendSwitch.click();
+  await page.keyboard.press("Escape");
+  const refusedBefore = calls.failedStarts;
+  await page.getByRole("button", { name: "Tap the orb to talk" }).click();
+  await page.getByRole("heading", { name: "Listening", exact: true }).waitFor();
+  await page.waitForTimeout(1500);
+  await page.getByRole("region", { name: "Workflow chat" }).getByRole("button", { name: "Recording — tap to stop" }).click();
+  const dictated = page.locator(".pc-chat-item--unsent").filter({ hasText: "Words from the virtual microphone" });
+  await dictated.locator(".pc-chat-unsent__reason").filter({ hasText: "The test Gateway is unavailable" }).waitFor();
+  assert.equal(calls.failedStarts, refusedBefore + 1, "the dictated words were sent once");
+  assert.equal(await page.getByRole("textbox", { name: "Message" }).inputValue(), "");
+  assert.equal(await page.locator(".aa-note").filter({ hasText: "Not sent:" }).count(), 0, "no separate Not sent note");
+  assert.equal(await dictated.locator('[data-action="retry-send"]').count(), 1);
+  if (shots) await page.screenshot({ path: `${shots}/dictation-send-failed.png` });
+  await dictated.locator('[data-action="discard-unsent"]').click();
+  await dictated.waitFor({ state: "detached" });
+  await page.getByRole("button", { name: "Assistant settings", exact: true }).click();
+  await autoSendSwitch.click();
+  await page.keyboard.press("Escape");
+  report.failedDictationKeptWithRetry = true;
   await page.getByRole("button", { name: "Speak (TTS)", exact: true }).last().click();
   await page.getByRole("heading", { name: "Speaking", exact: true }).waitFor();
   await page.locator('[data-toolbar="new"]').click();

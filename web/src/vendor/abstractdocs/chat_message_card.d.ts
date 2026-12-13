@@ -8,6 +8,7 @@ import { type ChatStat } from "./chat_stats.js";
 import { type ChatAuthor } from "./chat_author.js";
 import type { ChatNotice } from "./chat_notices.js";
 import type { ChatMessageMention } from "./mentions.js";
+import { type ChatUnsent, type ChatUnsentWords } from "./chat_unsent.js";
 export type ChatMessageLevel = "info" | "warn" | "error";
 export type ChatMessage = {
     id?: string;
@@ -79,6 +80,19 @@ export type ChatMessage = {
      * placed by its `start` (the text is never read for "@"); copy and read-aloud keep "@Name".
      */
     mentions?: ChatMessageMention[];
+    /**
+     * The turn this message belongs to (an automation run's task and its answer share one). The
+     * thread hides an earlier error with its whole turn (`chatHiddenErrors`). Absent: the message is
+     * a turn of its own.
+     */
+    turnKey?: string;
+    /**
+     * On a user message: it could not be sent (data: `{reason, sending?}`). The card says "Not sent"
+     * and why; its Retry / Edit / Delete are the thread's (`ChatMessageCardProps.onRetryUnsent`, …).
+     * `WorkflowChat` makes such messages itself when `onSend` rejects (their ids start with
+     * "unsent:"); a host with its own send sets it on its own message. Never hidden by the thread.
+     */
+    unsent?: ChatUnsent;
 };
 /**
  * One generated media item. `src` is supplied by the HOST (typically a
@@ -177,6 +191,18 @@ export type ChatMessageCardProps = {
      * mention ({id, name, kind, index, start, avatar?}); null shows nothing. Absent: no card.
      */
     renderMentionCard?: (mention: ChatMessageMention) => React.ReactNode | null;
+    /** A message that could not be sent (`message.unsent`): Retry. Absent = no Retry button. */
+    onRetryUnsent?: (message: ChatMessage) => void;
+    /** … Edit: the words back in the message box. Absent = no Edit button. */
+    onEditUnsent?: (message: ChatMessage) => void;
+    /** … Delete. Absent = no Delete button. */
+    onDiscardUnsent?: (message: ChatMessage) => void;
+    /**
+     * Retry is unavailable now: `true`, or the reason in words (given to assistive tech and as the
+     * tooltip), or a function of the message giving it (e.g. a new message while a run is busy).
+     */
+    unsentDisabled?: boolean | string | ((message: ChatMessage) => string | false | null | undefined);
+    unsentWords?: Partial<ChatUnsentWords>;
 };
 /** The read-aloud state a host reports for a message (`useGatewayVoice().tts_playback.status`). */
 export type SpeakState = "idle" | "loading" | "playing" | "paused";

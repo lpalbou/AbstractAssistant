@@ -21,8 +21,9 @@
 
 /* An automation: the kit's header card, then the shared chat of its runs (nothing between). */
 .aa-automation-page { height: 100%; min-height: 0; display: flex; flex-direction: column; max-width: 1440px; margin: auto; width: 100%; }
-.aa-automation-page > .aa-automation-headcard { flex: 0 0 auto; margin: 16px 24px 0; }
-.aa-automation-page > .aa-chat { flex: 1 1 auto; min-height: 0; }
+/* panel-chat's AutomationView fills the page (it keeps the runs most of the height itself). */
+.aa-automation-page > .pc-automation-view { flex: 1 1 auto; min-height: 0; }
+.aa-automation-page .pc-automation-view__top { padding: 16px 24px 0; }
 
 /* A run's tool request (Deny · Approve all · Approve) and "Allowed for its runs" (Ask again). */
 .aa-approval, .aa-trust { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--aa-amber, var(--aa-border-strong)); border-radius: 14px; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
@@ -58,7 +59,7 @@
   .aa-form-page { border: 0; }
   .aa-form { padding: 16px; }
   .aa-field input, .aa-field select, .aa-field textarea { font-size: 16px; }
-  .aa-automation-page > .aa-automation-headcard { margin: 12px 16px 0; }
+  .aa-automation-page .pc-automation-view__top { padding: 12px 16px 0; }
 }
 
 /* The kit's Off · Ask · Auto segments reach 44 px on touch (their height already does). */

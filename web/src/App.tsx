@@ -36,7 +36,9 @@ import type { AutomationSummary } from "@abstractframework/ui-kit";
 import { CAPTURE_DEFAULTS, SettingsPanel } from "./ui/SettingsPanel";
 import { useConversations, type AttentionSeen } from "./ui/useConversations";
 import { Workspace } from "./ui/Workspace";
-import { useAssistantPreferences, type AssistantPreferences } from "./ui/useAssistantPreferences";
+import { useAssistantPreferences, useShowErrors, type AssistantPreferences } from "./ui/useAssistantPreferences";
+import { keepLostSend, lostSendKey, type LostSend } from "./ui/LostSendNote";
+import { restoredDraftFor } from "./ui/send_paths";
 
 function systemPrefersLight(): boolean {
   try {
@@ -101,11 +103,41 @@ function ConnectedApp(props: { client: GatewayClient; host: AssistantHost; conn:
   readRefresh.current = reads.refresh;
   const title = selected.sessionId ? conversations.titles[selected.sessionId] || "Conversation" : "New conversation";
   const automations = useAutomations(client, readScope);
+  // Earlier errors in every chat of the app: one choice, per account in this browser (default hidden).
+  const showErrors = useShowErrors(readScope);
+  // A message that could not be sent after the person left its page: kept here, shown on the page
+  // shown now with a way back (the kit's "Not sent" lived in the page that is gone).
+  // One note per message (`keepLostSend`); gone once opened, dismissed, or the same words went there.
+  const [lostSends, setLostSends] = useState<LostSend[]>([]);
+  const dropLostSend = (key: string) => setLostSends((list) => list.filter((l) => l.key !== key));
+  const [restored, setRestored] = useState<{ epoch: number; text: string } | null>(null);
+  const epochRef = useRef(selectionEpoch); epochRef.current = selectionEpoch;
   const [tab, setTab] = useState<NavTab>("conversations");
   const [view, setView] = useState<MainView>({ kind: "chat" });
   const heading = <NavChoice tab={tab} onChange={setTab} />;
   // The automation shown, as the list has it now (its row moves with every read).
   const listed = (id: string) => automations.state.page?.items.find((r) => r.automation_id === id);
+  const chatPlace = (sessionId: string) => `chat:${sessionId || "new"}`;
+  const lostToChat = (sessionId: string, where: string) => (text: string, reason: string) => setLostSends((list) => keepLostSend(list, {
+    key: lostSendKey(chatPlace(sessionId), text), where, text, reason,
+    open: () => {
+      dropLostSend(lostSendKey(chatPlace(sessionId), text));
+      const row = conversations.rows.find((r) => r.session_id === sessionId);
+      const next = epochRef.current + 1;
+      setRestored({ epoch: next, text });
+      setSelectionEpoch(next);
+      setNavOpen(false);
+      setTab("conversations");
+      setView({ kind: "chat" });
+      setSelected({ sessionId: row ? sessionId : "", runId: row?.latest_run_id ?? "" });
+    },
+  }));
+  // Opening an automation keeps its note (its words cannot go into the kit's message box there).
+  const lostToAutomation = (summary: AutomationSummary) => (text: string, reason: string) => setLostSends((list) => keepLostSend(list, {
+    key: lostSendKey(`automation:${summary.automation_id}`, text), where: `the automation “${summary.title}”`, text, reason,
+    open: () => { setNavOpen(false); setTab("automations"); setView({ kind: "automation", summary: listed(summary.automation_id) ?? summary }); },
+  }));
+  const restoredDraft = restoredDraftFor(restored, selectionEpoch);
   const openConversation = (sessionId: string, runId: string) => {
     setSelectionEpoch((n) => n + 1);
     setNavOpen(false);
@@ -171,6 +203,9 @@ function ConnectedApp(props: { client: GatewayClient; host: AssistantHost; conn:
     >
       {view.kind === "automation" ? (
         <AutomationPage key={view.summary.automation_id} client={client} host={props.host} voicePrefs={voicePrefs} automations={automations} summary={listed(view.summary.automation_id) ?? view.summary}
+          showErrors={showErrors.value} onShowErrorsChange={showErrors.change}
+          onSendLost={lostToAutomation(view.summary)} lostSends={lostSends} onDismissLostSend={dropLostSend}
+          onSendWent={(text) => dropLostSend(lostSendKey(`automation:${view.summary.automation_id}`, text))}
           onEdit={() => setView({ kind: "edit", summary: listed(view.summary.automation_id) ?? view.summary })} onOpenConversation={openConversation} />
       ) : view.kind === "edit" ? (
         <AutomationEdit key={`edit:${view.summary.automation_id}`} automations={automations} summary={view.summary}
@@ -190,6 +225,13 @@ function ConnectedApp(props: { client: GatewayClient; host: AssistantHost; conn:
         onRead={reads.markRead}
         sessionActivity={conversations.activity[selected.sessionId]}
         readScope={readScope}
+        showErrors={showErrors.value}
+        onShowErrorsChange={showErrors.change}
+        onSendLost={lostToChat(selected.sessionId, selected.sessionId ? `“${title}”` : "a new conversation")}
+        lostSends={lostSends}
+        onDismissLostSend={dropLostSend}
+        onSendWent={(text) => dropLostSend(lostSendKey(chatPlace(selected.sessionId), text))}
+        {...(restoredDraft !== undefined ? { restoredDraft } : {})}
         canConsume={!navOpen && !props.drawers.active}
         eventsNotice={conversations.eventsError}
         voicePrefs={voicePrefs}

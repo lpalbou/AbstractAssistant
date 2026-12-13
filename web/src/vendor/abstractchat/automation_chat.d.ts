@@ -10,6 +10,13 @@ export declare const automationTaskMessageId: (runId: string) => string;
 export declare const automationAnswerMessageId: (runId: string) => string;
 /** A run's quiet one-line state ("It was stopped before it answered."): the card's hint line. */
 export declare const AUTOMATION_NOTE_KIND = "automation_note";
+/** A run in progress on a later attempt: "Run #40 · on schedule · attempt 2". */
+export declare const RUN_ATTEMPT_WORDS = "attempt {attempt}";
+/** The errors toggle's noun in an automation's thread ("28 failed runs hidden"). */
+export declare const AUTOMATION_CHAT_ERROR_WORDS: {
+    readonly one: "failed run";
+    readonly many: "failed runs";
+};
 /** The files a run was handed, by run (`runInputFiles`): only "ready" ones are shown. */
 export type AutomationRunInputs = ReadonlyMap<string, MessageArtifact[]>;
 /**
@@ -63,6 +70,16 @@ export type AutomationChatProps = {
     nowMs?: number;
     /** The host's notes under the thread (an error, "a run is waiting"). */
     footer?: React.ReactNode;
+    /**
+     * The host's own actions on one run (e.g. Discuss this run, its files, its ledger), drawn in the
+     * run's task footer after Context. Small buttons; null for none.
+     */
+    renderRunActions?: (row: OccurrenceRow) => React.ReactNode;
+    /** The composer's starting height in lines (`AutomationView` asks for 1 on a short pane). */
+    composerRows?: number;
+    /** Earlier failed runs shown or hidden (default hidden; the newest run always shows; unseen failed runs are hidden and counted as new). */
+    showErrors?: boolean;
+    onShowErrorsChange?: (show: boolean) => void;
     className?: string;
 };
 /** One automation's runs as the shared chat thread. */

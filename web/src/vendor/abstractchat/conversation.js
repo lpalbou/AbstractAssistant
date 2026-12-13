@@ -2342,12 +2342,12 @@ var ChatComposer = React4.forwardRef(function ChatComposer2(props, ref) {
 
 // dist/chat_thread.js
 import { jsx as _jsx19, jsxs as _jsxs15 } from "react/jsx-runtime";
-import { useEffect as useEffect14, useLayoutEffect as useLayoutEffect4, useMemo as useMemo7, useRef as useRef11, useState as useState15 } from "react";
+import { useEffect as useEffect14, useId as useId6, useLayoutEffect as useLayoutEffect4, useMemo as useMemo7, useRef as useRef11, useState as useState15 } from "react";
 import { Icon as Icon9 } from "@abstractframework/ui-kit";
 
 // dist/chat_message_card.js
 import { jsx as _jsx18, jsxs as _jsxs14 } from "react/jsx-runtime";
-import { useEffect as useEffect13, useMemo as useMemo6, useRef as useRef10, useState as useState14 } from "react";
+import { useEffect as useEffect13, useId as useId5, useMemo as useMemo6, useRef as useRef10, useState as useState14 } from "react";
 import { AfAudioPlayer, AfChip, Icon as Icon8, fileViewerKind as fileViewerKind4, fileViewerNeedsText as fileViewerNeedsText3, formatFileSize as formatFileSize2 } from "@abstractframework/ui-kit";
 
 // dist/chat_media.js
@@ -3467,6 +3467,95 @@ function WorkingDots({ label = "Working", className }) {
   return _jsxs13("span", { className: ["pc-working-dots", className].filter(Boolean).join(" "), role: "img", "aria-label": label, children: [_jsx17("span", { className: "pc-working-dots__dot" }), _jsx17("span", { className: "pc-working-dots__dot" }), _jsx17("span", { className: "pc-working-dots__dot" })] });
 }
 
+// dist/chat_unsent.js
+var CHAT_UNSENT_WORDS = {
+  notSent: "Not sent",
+  sending: "Sending\u2026",
+  retry: "Retry",
+  edit: "Edit",
+  discard: "Delete",
+  /** Retry's tooltip. */
+  retryHint: "Send this message again",
+  /** Edit's tooltip. */
+  editHint: "Put this message back in the message box",
+  /** Delete's tooltip. */
+  discardHint: "Remove this message"
+};
+function unsentStep(list, step) {
+  if (step.type === "failed") {
+    const at2 = list.findIndex((e) => e.id === step.entry.id);
+    const entry = { ...step.entry, sending: false };
+    if (at2 < 0)
+      return [...list, entry];
+    const next2 = [...list];
+    next2[at2] = entry;
+    return next2;
+  }
+  if (step.type === "drop_conversation") {
+    const next2 = list.filter((e) => e.conversation !== step.conversation);
+    return next2.length === list.length ? list : next2;
+  }
+  const at = list.findIndex((e) => e.id === step.id);
+  if (at < 0)
+    return list;
+  if (step.type === "sent" || step.type === "drop")
+    return list.filter((e) => e.id !== step.id);
+  const sending = step.type === "retrying";
+  if (list[at].sending === sending)
+    return list;
+  const next = [...list];
+  next[at] = { ...list[at], sending };
+  return next;
+}
+function unsentArrived(messages, entry) {
+  const want = String(entry.text ?? "").trim();
+  if (entry.after === null)
+    return false;
+  const at = messages.findIndex((m) => m.id === entry.after);
+  if (at < 0)
+    return false;
+  const from = at + 1;
+  for (let i = from; i < messages.length; i++) {
+    const m = messages[i];
+    if (!m.unsent && String(m.role || "").toLowerCase() === "user" && String(m.content ?? "").trim() === want)
+      return true;
+  }
+  return false;
+}
+function withUnsentMessages(messages, entries, present2) {
+  if (!entries.length)
+    return messages;
+  const index = /* @__PURE__ */ new Map();
+  messages.forEach((m, i) => {
+    if (m.id)
+      index.set(m.id, i);
+  });
+  const placed = /* @__PURE__ */ new Map();
+  for (const e of entries) {
+    const at = e.after === null ? -1 : index.has(e.after) ? index.get(e.after) : messages.length - 1;
+    placed.set(at, [...placed.get(at) || [], present2(e)]);
+  }
+  const out = [...placed.get(-1) || []];
+  messages.forEach((m, i) => {
+    out.push(m, ...placed.get(i) || []);
+  });
+  return out;
+}
+function isStoppedSend(reason) {
+  return Boolean(reason) && typeof reason === "object" && reason.name === "AbortError";
+}
+function sendFailureReason(reason) {
+  const text6 = (v) => typeof v === "string" && v.trim() ? v.trim() : "";
+  if (typeof reason === "string")
+    return text6(reason) || "The message could not be sent.";
+  if (reason && typeof reason === "object") {
+    const o = reason;
+    const nested = o.error && typeof o.error === "object" ? o.error : null;
+    return text6(o.message) || text6(o.detail) || text6(o.error) || text6(nested?.message) || "The message could not be sent.";
+  }
+  return "The message could not be sent.";
+}
+
 // dist/chat_message_card.js
 function _role_ui(m) {
   const role = String(m.role || "").trim().toLowerCase() || "system";
@@ -3598,11 +3687,12 @@ function ChatMessageCard(props) {
   const variant = props.variant?.(m);
   const caption = variant === "caption";
   const footer2 = props.renderFooter && !caption ? props.renderFooter(m) : null;
+  const unsent = m.unsent || null;
   if (variant === "hint" || m.kind === "tool_policy_decision") {
     const level = String(m.level || "").trim().toLowerCase();
     return _jsxs14("div", { className: ["pc-chat-hint", level === "warn" || level === "error" ? `pc-chat-hint--${level}` : "", props.className].filter(Boolean).join(" "), role: "note", "data-variant": "hint", children: [_jsx18("span", { className: "pc-chat-hint__text", children: String(m.content || "") }), footer2 != null && footer2 !== false ? _jsx18("div", { className: "pc-chat-footer", children: footer2 }) : null] });
   }
-  return _jsxs14("div", { className: ["pc-chat-item", `pc-chat-item--${role_ui.variant}`, caption ? "pc-chat-item--caption" : "", live ? "pc-chat-item--live" : "", props.className].filter(Boolean).join(" "), ...live ? { "aria-busy": true } : {}, ...caption ? { "data-variant": "caption" } : {}, ...author ? { "data-author": author.mark } : {}, children: [caption ? null : _jsxs14("div", { className: "pc-chat-header", children: [author ? _jsx18("div", { className: "pc-chat-avatar pc-chat-avatar--author", "aria-hidden": "true", children: _jsx18(ChatAuthorMark, { mark: author.mark, look: author.look, initial: author.initial, size: 22 }) }) : _jsx18("div", { className: "pc-chat-avatar", "aria-hidden": "true", children: _jsx18(Icon8, { name: role_ui.icon, size: 14 }) }), _jsx18("span", { className: "pc-chat-role", children: author ? author.name : role_ui.label }), author?.tag ? _jsx18(AfChip, { size: "sm", tone: "muted", className: "pc-chat-author-kind", children: author.tag }) : null, live ? _jsxs14("span", { className: "pc-chat-live-indicator", title: live.label ? `Pending: ${live.label}` : "The reply is still being written", children: [_jsx18("span", { className: "pc-chat-live-dot", "aria-hidden": "true" }), live.label || "streaming"] }) : null, live?.caption ? _jsx18("span", { className: "pc-chat-live-caption", children: live.caption }) : null, _jsx18("span", { className: "pc-chat-header-spacer" }), time_label ? _jsx18("time", { className: "pc-chat-time", dateTime: time_iso || void 0, title: time_title || void 0, children: time_label }) : null, _jsxs14("div", { className: "pc-chat-header-actions", children: [show_speaker ? _jsx18("button", { className: "pc-chat-icon-btn", type: "button", "aria-label": speak_blocked || speak.title, title: speak_blocked || speak.title, "data-speak-state": speak_blocked ? "unavailable" : speak_state, ...speak_blocked ? { "aria-disabled": true } : {}, onClick: can_speak ? () => props.onSpeakToggle?.(m) : void 0, children: _jsx18(Icon8, { name: speak.icon, size: 22, className: speak.spinning ? "pc-chat-speak-spinner" : void 0 }, speak.icon) }) : null, show_copy ? _jsx18("button", { className: `pc-chat-icon-btn ${copy_state !== "idle" ? `pc-chat-icon-btn--${copy_state}` : ""}`.trim(), type: "button", "aria-label": "Copy message", title: copy_state === "idle" ? "Copy" : copy_state === "copied" ? "Copied" : "Copy failed", onClick: async () => {
+  return _jsxs14("div", { className: ["pc-chat-item", `pc-chat-item--${role_ui.variant}`, caption ? "pc-chat-item--caption" : "", live ? "pc-chat-item--live" : "", unsent ? "pc-chat-item--unsent" : "", props.className].filter(Boolean).join(" "), ...live ? { "aria-busy": true } : {}, ...unsent ? { "data-unsent": unsent.sending ? "sending" : "failed" } : {}, ...caption ? { "data-variant": "caption" } : {}, ...author ? { "data-author": author.mark } : {}, children: [caption ? null : _jsxs14("div", { className: "pc-chat-header", children: [author ? _jsx18("div", { className: "pc-chat-avatar pc-chat-avatar--author", "aria-hidden": "true", children: _jsx18(ChatAuthorMark, { mark: author.mark, look: author.look, initial: author.initial, size: 22 }) }) : _jsx18("div", { className: "pc-chat-avatar", "aria-hidden": "true", children: _jsx18(Icon8, { name: role_ui.icon, size: 14 }) }), _jsx18("span", { className: "pc-chat-role", children: author ? author.name : role_ui.label }), author?.tag ? _jsx18(AfChip, { size: "sm", tone: "muted", className: "pc-chat-author-kind", children: author.tag }) : null, live ? _jsxs14("span", { className: "pc-chat-live-indicator", title: live.label ? `Pending: ${live.label}` : "The reply is still being written", children: [_jsx18("span", { className: "pc-chat-live-dot", "aria-hidden": "true" }), live.label || "streaming"] }) : null, live?.caption ? _jsx18("span", { className: "pc-chat-live-caption", children: live.caption }) : null, _jsx18("span", { className: "pc-chat-header-spacer" }), time_label ? _jsx18("time", { className: "pc-chat-time", dateTime: time_iso || void 0, title: time_title || void 0, children: time_label }) : null, _jsxs14("div", { className: "pc-chat-header-actions", children: [show_speaker ? _jsx18("button", { className: "pc-chat-icon-btn", type: "button", "aria-label": speak_blocked || speak.title, title: speak_blocked || speak.title, "data-speak-state": speak_blocked ? "unavailable" : speak_state, ...speak_blocked ? { "aria-disabled": true } : {}, onClick: can_speak ? () => props.onSpeakToggle?.(m) : void 0, children: _jsx18(Icon8, { name: speak.icon, size: 22, className: speak.spinning ? "pc-chat-speak-spinner" : void 0 }, speak.icon) }) : null, show_copy ? _jsx18("button", { className: `pc-chat-icon-btn ${copy_state !== "idle" ? `pc-chat-icon-btn--${copy_state}` : ""}`.trim(), type: "button", "aria-label": "Copy message", title: copy_state === "idle" ? "Copy" : copy_state === "copied" ? "Copied" : "Copy failed", onClick: async () => {
     const ok = await copyText(String(m.content || ""));
     set_copy_state(ok ? "copied" : "failed");
     if (copy_timer.current !== null)
@@ -3617,29 +3707,89 @@ function ChatMessageCard(props) {
     const title = String(a.title || "").trim();
     const disabled = Boolean(a.disabled) || typeof a.onClick !== "function";
     return _jsxs14("button", { type: "button", className: "pc-chat-attachment-chip", title: title || label, onClick: disabled ? void 0 : a.onClick, disabled, children: [_jsx18(Icon8, { name: "paperclip", size: 14 }), target2 ? _jsx18("span", { className: `pc-chat-attachment-target pc-chat-attachment-target--${target2}`, children: target2 }) : null, _jsx18("span", { className: "pc-chat-attachment-name", children: label })] }, a.id || `${label}:${idx}`);
-  }) }) : null, stats.length && !caption ? _jsx18(ChatStatsRow, { stats }) : null, footer2 != null && footer2 !== false ? _jsx18("div", { className: "pc-chat-footer", children: footer2 }) : null] });
+  }) }) : null, stats.length && !caption ? _jsx18(ChatStatsRow, { stats }) : null, footer2 != null && footer2 !== false ? _jsx18("div", { className: "pc-chat-footer", children: footer2 }) : null, unsent && !caption ? _jsx18(UnsentLine, { message: m, unsent, props }) : null] });
+}
+function UnsentLine({ message, unsent, props }) {
+  const w = { ...CHAT_UNSENT_WORDS, ...props.unsentWords || {} };
+  const sending = Boolean(unsent.sending);
+  const reason = String(unsent.reason || "").trim();
+  const blocked = typeof props.unsentDisabled === "function" ? props.unsentDisabled(message) : props.unsentDisabled;
+  const why = typeof blocked === "string" && blocked.trim() ? blocked.trim() : "";
+  const off = Boolean(blocked) || sending;
+  const why_id = useId5();
+  const retry = props.onRetryUnsent;
+  const edit = props.onEditUnsent;
+  const discard = props.onDiscardUnsent;
+  return _jsxs14("div", { className: "pc-chat-unsent", "data-unsent": sending ? "sending" : "failed", children: [_jsxs14("span", { className: "pc-chat-unsent__state", role: "status", children: [_jsx18(Icon8, { name: sending ? "loader" : "error", size: 14, className: sending ? "pc-chat-speak-spinner" : void 0 }), _jsx18("strong", { children: sending ? w.sending : w.notSent }), !sending && reason ? _jsx18("span", { className: "pc-chat-unsent__reason", children: reason }) : null] }), retry || edit || discard ? _jsxs14("span", { className: "pc-chat-unsent__actions", children: [retry ? _jsxs14("button", { type: "button", className: "pc-chat-unsent__button pc-chat-unsent__button--retry", "data-action": "retry-send", title: why || w.retryHint, "aria-disabled": off || void 0, "aria-busy": sending || void 0, ...why && !sending ? { "aria-describedby": why_id } : {}, onClick: off ? void 0 : () => retry(message), children: [_jsx18(Icon8, { name: "refresh", size: 13 }), _jsx18("span", { children: w.retry })] }) : null, why && !sending ? _jsx18("span", { id: why_id, style: { position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap" }, children: why }) : null, edit ? _jsx18("button", { type: "button", className: "pc-chat-unsent__button", "data-action": "edit-unsent", title: w.editHint, disabled: sending, onClick: () => edit(message), children: w.edit }) : null, discard ? _jsx18("button", { type: "button", className: "pc-chat-unsent__button", "data-action": "discard-unsent", title: w.discardHint, disabled: sending, onClick: () => discard(message), children: w.discard }) : null] }) : null] });
 }
 
 // dist/chat_thread.js
 var useBeforePaint2 = typeof window === "undefined" ? useEffect14 : useLayoutEffect4;
+var CHAT_ERROR_WORDS = {
+  one: "error",
+  many: "errors",
+  hidden: "{count} {noun} hidden",
+  hiddenNew: "{count} {noun} hidden, {new} new",
+  shown: "{count} {noun} shown",
+  show: "Show",
+  hide: "Hide"
+};
+function chatErrorsLabel(count2, shown, words, unread = 0) {
+  const w = { ...CHAT_ERROR_WORDS, ...words || {} };
+  return (shown ? w.shown : unread > 0 ? w.hiddenNew : w.hidden).replace("{count}", String(count2)).replace("{noun}", count2 === 1 ? w.one : w.many).replace("{new}", String(unread));
+}
+var is_error = (m) => String(m.level || "").trim().toLowerCase() === "error";
+function chatHiddenErrors(messages, keep = [], unreadIds = []) {
+  const hidden = /* @__PURE__ */ new Set();
+  const unreadHidden = [];
+  const turn = (m, i) => m.turnKey ? `t:${m.turnKey}` : `i:${i}`;
+  let last = -1;
+  let last_user = -1;
+  messages.forEach((m, i) => {
+    if (m.unsent)
+      return;
+    last = i;
+    if (String(m.role || "").toLowerCase() === "user")
+      last_user = i;
+  });
+  if (last < 0)
+    return { hidden, count: 0, unread: 0, unreadHidden };
+  const kept = /* @__PURE__ */ new Set([turn(messages[last], last)]);
+  const wanted = new Set(keep.filter(Boolean));
+  messages.forEach((m, i) => {
+    if (m.id && wanted.has(m.id) || i > last_user && is_error(m))
+      kept.add(turn(m, i));
+  });
+  const failed = /* @__PURE__ */ new Set();
+  messages.forEach((m, i) => {
+    if (is_error(m) && !m.unsent && !kept.has(turn(m, i)))
+      failed.add(turn(m, i));
+  });
+  const unseen = new Set(unreadIds);
+  let count2 = 0;
+  let unread = 0;
+  messages.forEach((m, i) => {
+    if (!failed.has(turn(m, i)) || m.unsent || m.live)
+      return;
+    hidden.add(m);
+    if (is_error(m))
+      count2 += 1;
+    if (m.id && unseen.has(m.id)) {
+      unread += 1;
+      unreadHidden.push(m.id);
+    }
+  });
+  return { hidden, count: count2, unread, unreadHidden };
+}
+var CHAT_EARLIER_AUTO_ASKS = 3;
 var CHAT_JUMP_WORDS = { start: "Go to the beginning", end: "Go to the latest" };
 var CHAT_JUMP_HIDE_MS = 1400;
-function chatJumpLift(stack, actions, limitTop, gap = 6) {
-  const height = stack.bottom - stack.top;
-  let lift = 0;
-  const sorted = [...actions].sort((a, b) => b.bottom - a.bottom);
-  for (let pass = 0; pass < sorted.length + 1; pass++) {
-    const top = stack.top - lift;
-    const bottom = stack.bottom - lift;
-    const hit = sorted.find((a) => a.right > stack.left - gap && a.left < stack.right + gap && a.bottom > top - gap && a.top < bottom + gap);
-    if (!hit)
-      return lift;
-    const next = stack.bottom - hit.top + gap;
-    if (stack.bottom - next - height < limitTop)
-      return lift;
-    lift = next;
-  }
-  return lift;
+function chatJumpStep(prev, m) {
+  const top = m.scrollTop <= 4;
+  const bottom = m.scrollHeight - m.scrollTop - m.clientHeight <= 4;
+  if (prev.mounted && prev.visible && prev.top === top && prev.bottom === bottom)
+    return { next: prev, changed: false };
+  return { next: { mounted: true, visible: true, top, bottom }, changed: true };
 }
 function is_near_bottom(el, thresholdPx) {
   const thr = Math.max(0, Math.trunc(thresholdPx));
@@ -3660,26 +3810,32 @@ function ChatThread(props) {
   const earlier_ref = useRef11(earlier);
   earlier_ref.current = earlier;
   const keep_ref = useRef11(null);
+  const visible_first_ref = useRef11("");
+  const reask_ref = useRef11(false);
+  const auto_asks_ref = useRef11(0);
   const last_ask_ref = useRef11(0);
-  const request_earlier = (by_scroll = false) => {
+  const request_earlier = (by_scroll = false, auto2 = false) => {
     const e = earlier_ref.current;
     const list = list_ref.current;
     if (!e || e.loading || !list)
       return;
+    if (!auto2)
+      auto_asks_ref.current = 0;
     const now = Date.now();
     if (by_scroll && now - last_ask_ref.current < 1500)
       return;
     last_ask_ref.current = now;
     const first = Array.isArray(props.messages) && props.messages.length ? String(props.messages[0].id ?? "") : "";
-    keep_ref.current = { first, from_bottom: list.scrollHeight - list.scrollTop };
+    keep_ref.current = { first, visible_first: visible_first_ref.current, from_bottom: list.scrollHeight - list.scrollTop };
     e.onLoad();
   };
   const request_earlier_ref = useRef11(request_earlier);
   request_earlier_ref.current = request_earlier;
-  const [jump, set_jump] = useState15({ mounted: false, visible: false, top: false, bottom: false, lift: 0, seq: 0 });
+  const [jump, set_jump] = useState15({ mounted: false, visible: false, top: false, bottom: false });
+  const jump_ref = useRef11(jump);
+  jump_ref.current = jump;
   const jump_timer_ref = useRef11(null);
   const jump_held_ref = useRef11(false);
-  const stack_ref = useRef11(null);
   const hide_jump_later = () => {
     if (jump_timer_ref.current)
       clearTimeout(jump_timer_ref.current);
@@ -3689,9 +3845,11 @@ function ChatThread(props) {
     }, CHAT_JUMP_HIDE_MS);
   };
   const show_jump = (el) => {
-    const top = el.scrollTop <= 4;
-    const bottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 4;
-    set_jump((j) => ({ ...j, mounted: true, visible: true, top, bottom, seq: j.seq + 1 }));
+    const step = chatJumpStep(jump_ref.current, el);
+    if (step.changed) {
+      jump_ref.current = step.next;
+      set_jump(step.next);
+    }
     hide_jump_later();
   };
   const show_jump_ref = useRef11(show_jump);
@@ -3700,7 +3858,18 @@ function ChatThread(props) {
     if (jump_timer_ref.current)
       clearTimeout(jump_timer_ref.current);
   }, []);
-  const msgs = useMemo7(() => Array.isArray(props.messages) ? props.messages : [], [props.messages]);
+  const all = useMemo7(() => Array.isArray(props.messages) ? props.messages : [], [props.messages]);
+  const [own_show, set_own_show] = useState15(false);
+  const show_errors = typeof props.showErrors === "boolean" ? props.showErrors : own_show;
+  const keep_key = [open_at?.messageId ?? "", ...props.keepVisible ?? []].join("\0");
+  const unread_key = (props.unreadIds ?? []).join("\0");
+  const errors = useMemo7(() => chatHiddenErrors(all, keep_key.split("\0"), unread_key ? unread_key.split("\0") : []), [all, keep_key, unread_key]);
+  const msgs = useMemo7(() => show_errors || !errors.count ? all : all.filter((m) => !errors.hidden.has(m)), [all, errors, show_errors]);
+  visible_first_ref.current = msgs.length ? String(msgs[0].id ?? "") : "";
+  const bar_ref = useRef11(null);
+  const has_bar = errors.count > 0;
+  const lead = (has_bar ? 1 : 0) + (earlier ? 1 : 0);
+  const bar_height = () => bar_ref.current?.getBoundingClientRect?.().height ?? 0;
   const groups = useMemo7(() => {
     const toolRuns = /* @__PURE__ */ new Set();
     for (const message of msgs)
@@ -3733,8 +3902,6 @@ function ChatThread(props) {
     return out.map((group) => ({ group, notes: notes.get(group) || [] }));
   }, [msgs]);
   useEffect14(() => {
-    if (!auto)
-      return;
     const el = list_ref.current;
     if (!el)
       return;
@@ -3748,13 +3915,15 @@ function ChatThread(props) {
         show_jump_ref.current(el);
       if (el.scrollTop <= 24 && earlier_ref.current)
         request_earlier_ref.current(true);
+      if (!auto)
+        return;
       const near = is_near_bottom(el, threshold);
       if (near)
         hold_ref.current = false;
       set_stick(near);
     };
     el.addEventListener("scroll", on_scroll, { passive: true });
-    if (!open_at)
+    if (!open_at && auto)
       on_scroll();
     return () => el.removeEventListener("scroll", on_scroll);
   }, [auto, threshold]);
@@ -3767,20 +3936,20 @@ function ChatThread(props) {
     if (!list)
       return;
     const idx = groups.findIndex(({ group }) => group.some((m) => m.id === open_id));
-    const target2 = idx >= 0 ? list.children[idx + (earlier ? 1 : 0)] : void 0;
+    const target2 = idx >= 0 ? list.children[idx + lead] : void 0;
     if (!target2)
       return;
     placed_ref.current = open_key;
     hold_ref.current = true;
     set_stick(false);
-    list.scrollTop += target2.getBoundingClientRect().top - list.getBoundingClientRect().top;
+    list.scrollTop += target2.getBoundingClientRect().top - list.getBoundingClientRect().top - bar_height();
     own_scroll_ref.current = list.scrollTop;
     if (list.scrollHeight <= list.clientHeight + 1) {
       hold_ref.current = false;
       set_stick(true);
     }
   }, [open_key, open_id, groups]);
-  const first_id = msgs.length ? String(msgs[0].id ?? "") : "";
+  const first_id = all.length ? String(all[0].id ?? "") : "";
   useBeforePaint2(() => {
     const keep = keep_ref.current;
     const list = list_ref.current;
@@ -3794,7 +3963,19 @@ function ChatThread(props) {
     keep_ref.current = null;
     list.scrollTop = Math.max(0, list.scrollHeight - keep.from_bottom);
     own_scroll_ref.current = list.scrollTop;
+    if (visible_first_ref.current !== keep.visible_first)
+      auto_asks_ref.current = 0;
+    else if (auto_asks_ref.current < CHAT_EARLIER_AUTO_ASKS)
+      reask_ref.current = true;
   }, [first_id, earlier]);
+  const earlier_loading = Boolean(earlier?.loading);
+  useEffect14(() => {
+    if (!reask_ref.current || !earlier || earlier_loading)
+      return;
+    reask_ref.current = false;
+    auto_asks_ref.current += 1;
+    request_earlier(false, true);
+  }, [first_id, earlier_loading, Boolean(earlier)]);
   const content_signature = useMemo7(() => {
     let total = 0;
     for (const m of msgs) {
@@ -3806,8 +3987,8 @@ function ChatThread(props) {
         for (const item of m.media)
           total += String(item?.src ?? "").length + 1;
     }
-    return `${msgs.length}:${total}:${String(props.afterKey ?? "")}`;
-  }, [msgs, props.afterKey]);
+    return `${msgs.length}:${total}:${String(props.afterKey ?? "")}:${show_errors ? 1 : 0}`;
+  }, [msgs, props.afterKey, show_errors]);
   useEffect14(() => {
     if (!auto)
       return;
@@ -3838,18 +4019,6 @@ function ChatThread(props) {
       list.removeEventListener("loadedmetadata", follow, true);
     };
   }, [auto, stick]);
-  useBeforePaint2(() => {
-    const list = list_ref.current;
-    const stack = stack_ref.current;
-    if (!jump.visible || !list || !stack || typeof stack.getBoundingClientRect !== "function")
-      return;
-    const r = stack.getBoundingClientRect();
-    const base = { top: r.top + jump.lift, bottom: r.bottom + jump.lift, left: r.left, right: r.right };
-    const actions = Array.from(list.querySelectorAll(".pc-chat-header-actions, .pc-chat-footer button, .pc-chat-footer summary, .pc-chat-attachments button")).map((a) => a.getBoundingClientRect()).filter((a) => a.width > 0 && a.height > 0);
-    const lift = Math.round(chatJumpLift(base, actions, list.getBoundingClientRect().top + 8));
-    if (lift !== jump.lift)
-      set_jump((j) => ({ ...j, lift }));
-  }, [jump.seq, jump.visible]);
   const jump_to = (where) => {
     const list = list_ref.current;
     if (!list)
@@ -3871,11 +4040,63 @@ function ChatThread(props) {
     jump_held_ref.current = false;
     hide_jump_later();
   };
-  return _jsxs15("div", { ref: list_ref, className: ["pc-chat-thread", props.className].filter(Boolean).join(" "), children: [!msgs.length ? props.empty || null : null, earlier ? _jsx19("div", { className: "pc-chat-earlier", children: _jsx19("button", { type: "button", className: "pc-chat-earlier__button", "data-action": "load-earlier", disabled: Boolean(earlier.loading), "aria-busy": earlier.loading ? true : void 0, onClick: () => request_earlier(), children: earlier.loading ? earlier.loadingLabel || earlier.label : earlier.label }) }) : null, groups.map(({ group, notes }, idx) => {
+  const group_key = (group, idx) => String(group[0].id || "") || String(group[0].ts || "") + ":" + String(group[0].role || "") + ":" + idx;
+  const anchor_ref = useRef11(null);
+  const toggle_errors = () => {
+    const list = list_ref.current;
+    anchor_ref.current = null;
+    if (list && typeof list.getBoundingClientRect === "function") {
+      if (list.scrollHeight > list.clientHeight + 1 && is_near_bottom(list, 4))
+        anchor_ref.current = { from_bottom: list.scrollHeight - list.scrollTop };
+      else {
+        const top = list.getBoundingClientRect().top;
+        const under = top + bar_height();
+        for (let i = 0; i < groups.length; i++) {
+          const el = list.children[lead + i];
+          const r = el?.getBoundingClientRect?.();
+          if (!r || r.bottom <= under)
+            continue;
+          anchor_ref.current = { keys: groups.slice(i).map(({ group }, j) => group_key(group, i + j)), offset: r.top - top };
+          break;
+        }
+      }
+    }
+    const next = !show_errors;
+    if (typeof props.showErrors !== "boolean")
+      set_own_show(next);
+    props.onShowErrorsChange?.(next);
+  };
+  useBeforePaint2(() => {
+    const anchor = anchor_ref.current;
+    anchor_ref.current = null;
+    const list = list_ref.current;
+    if (!anchor || !list)
+      return;
+    if ("from_bottom" in anchor) {
+      list.scrollTop = Math.max(0, list.scrollHeight - anchor.from_bottom);
+    } else {
+      const at = new Map(groups.map(({ group }, idx) => [group_key(group, idx), idx]));
+      const key = anchor.keys.find((k) => at.has(k));
+      const el = key === void 0 ? void 0 : list.children[lead + at.get(key)];
+      if (!el)
+        return;
+      list.scrollTop += el.getBoundingClientRect().top - list.getBoundingClientRect().top - anchor.offset;
+    }
+    own_scroll_ref.current = list.scrollTop;
+  }, [show_errors]);
+  const error_words = { ...CHAT_ERROR_WORDS, ...props.errorWords || {} };
+  const bar_label_id = useId6();
+  return _jsxs15("div", { ref: list_ref, className: ["pc-chat-thread", props.className].filter(Boolean).join(" "), ...!all.length ? { "data-empty": "" } : {}, children: [!all.length ? props.empty || null : null, has_bar ? (
+    // One slim line at the top of the thread, sticky: reachable without scrolling the history
+    // (the errors are spread over all of it), it also says why a thread looks emptier than it is.
+    // Its own opaque band across the thread (the thread's background), the pill centred in it:
+    // while stuck at the top nothing reads through or beside it.
+    _jsx19("div", { ref: bar_ref, className: "pc-chat-errors-band", children: _jsxs15("div", { className: "pc-chat-errors", "data-errors": show_errors ? "shown" : "hidden", children: [_jsxs15("span", { id: bar_label_id, className: "pc-chat-errors__label", "aria-live": "polite", children: [chatErrorsLabel(errors.count, show_errors, error_words, errors.unread), !show_errors && errors.unreadHidden.length && props.renderUnreadMarker ? _jsx19("span", { className: "pc-chat-errors__marker", children: props.renderUnreadMarker(errors.unreadHidden) }) : null] }), _jsx19("button", { type: "button", className: "pc-chat-errors__button", "data-action": "toggle-errors", "aria-expanded": show_errors, "aria-describedby": bar_label_id, onClick: toggle_errors, children: show_errors ? error_words.hide : error_words.show })] }) })
+  ) : null, earlier ? _jsx19("div", { className: "pc-chat-earlier", children: _jsx19("button", { type: "button", className: "pc-chat-earlier__button", "data-action": "load-earlier", disabled: Boolean(earlier.loading), "aria-busy": earlier.loading ? true : void 0, onClick: () => request_earlier(), children: earlier.loading ? earlier.loadingLabel || earlier.label : earlier.label }) }) : null, groups.map(({ group, notes }, idx) => {
     const m = group[0];
-    const key = String(m.id || "") || String(m.ts || "") + ":" + String(m.role || "") + ":" + idx;
+    const key = group_key(group, idx);
     return m.toolActivity ? _jsx19(ToolActivityGroup, { tools: group.map((message) => message.toolActivity), notes, statistics: group[group.length - 1].statistics, showCopy: props.messageProps?.showCopy }, key) : _jsx19(ChatMessageCard, { message: m, ...props.messageProps || {} }, key);
-  }), props.after, _jsx19("div", { ref: bottom_ref }), jump.mounted ? _jsx19("div", { className: "pc-chat-jump", "data-visible": jump.visible ? "true" : "false", style: { ["--pc-jump-lift"]: `${jump.lift}px` }, children: _jsxs15("div", { ref: stack_ref, className: "pc-chat-jump__stack", onPointerEnter: hold_jump, onPointerLeave: release_jump, onFocus: hold_jump, onBlur: release_jump, children: [_jsx19("button", { type: "button", className: "pc-chat-jump__button", "data-action": "jump-start", "aria-label": CHAT_JUMP_WORDS.start, title: CHAT_JUMP_WORDS.start, hidden: jump.top, onClick: () => jump_to("start"), children: _jsx19(Icon9, { name: "chevronDown", size: 16, className: "pc-chat-jump__up" }) }), _jsx19("button", { type: "button", className: "pc-chat-jump__button", "data-action": "jump-end", "aria-label": CHAT_JUMP_WORDS.end, title: CHAT_JUMP_WORDS.end, hidden: jump.bottom, onClick: () => jump_to("end"), children: _jsx19(Icon9, { name: "chevronDown", size: 16 }) })] }) }) : null] });
+  }), props.after, _jsx19("div", { ref: bottom_ref }), jump.mounted ? _jsx19("div", { className: "pc-chat-jump", "data-visible": jump.visible ? "true" : "false", children: _jsxs15("div", { className: "pc-chat-jump__stack", onPointerEnter: hold_jump, onPointerLeave: release_jump, onFocus: hold_jump, onBlur: release_jump, children: [_jsx19("button", { type: "button", className: "pc-chat-jump__button", "data-action": "jump-start", "aria-label": CHAT_JUMP_WORDS.start, title: CHAT_JUMP_WORDS.start, hidden: jump.top, onClick: () => jump_to("start"), children: _jsx19(Icon9, { name: "chevronDown", size: 16, className: "pc-chat-jump__up" }) }), _jsx19("button", { type: "button", className: "pc-chat-jump__button", "data-action": "jump-end", "aria-label": CHAT_JUMP_WORDS.end, title: CHAT_JUMP_WORDS.end, hidden: jump.bottom, onClick: () => jump_to("end"), children: _jsx19(Icon9, { name: "chevronDown", size: 16 }) })] }) }) : null] });
 }
 
 // dist/composer_attachments.js
@@ -4207,7 +4428,7 @@ function WorkflowInteractionPanel(props) {
 
 // dist/avatar_conversation.js
 import { jsx as _jsx22, jsxs as _jsxs18, Fragment as _Fragment8 } from "react/jsx-runtime";
-import React7, { useCallback as useCallback5, useEffect as useEffect16, useId as useId5, useMemo as useMemo8, useRef as useRef13, useState as useState17 } from "react";
+import React7, { useCallback as useCallback5, useEffect as useEffect16, useId as useId7, useMemo as useMemo8, useRef as useRef13, useState as useState17 } from "react";
 import { Icon as Icon12 } from "@abstractframework/ui-kit";
 
 // dist/conversation_model.js
@@ -4400,7 +4621,7 @@ function sourceText(tool) {
 }
 function Expandable(props) {
   const { className, open, onOpen, openerRef, children, ...rest } = props;
-  const id = useId5();
+  const id = useId7();
   return _jsxs18("div", { ...rest, className: `${className} pc-avatar-conversation__expandable`, "data-open": open || void 0, children: [_jsx22("div", { id, children }), open ? null : _jsx22("button", { ref: openerRef, type: "button", className: "pc-avatar-conversation__opener", "aria-expanded": false, "aria-labelledby": id, onClick: onOpen })] });
 }
 var FindingCard = React7.memo(function FindingCard2(props) {
@@ -4566,18 +4787,46 @@ function AvatarConversationSession(props) {
 }
 
 // dist/workflow_chat.js
-function messageFor(error) {
-  const message = error instanceof Error ? error.message : String(error || "Unknown error");
-  return message.trim() || "Unknown error";
-}
+var messageFor = sendFailureReason;
 function WorkflowChat(props) {
   useAfTooltips();
-  const artifactFetch = useMemo9(() => props.artifactFetch ? boundedArtifactFetch(props.artifactFetch) : void 0, [props.artifactFetch, props.attachmentScope]);
-  const transcript = useMessageArtifacts(props.messages, artifactFetch, props.attachmentScope || "", props.attachmentRun);
+  const keyed = props.conversationKey ?? props.mentionSessionKey ?? props.attachmentScope;
+  const attachmentScope = props.attachmentScope ?? props.conversationKey;
+  const mentionSessionKey = props.mentionSessionKey ?? props.conversationKey;
+  const epochRef = useRef14({ marks: /* @__PURE__ */ new Set(), epoch: 0 });
+  if (keyed === void 0) {
+    const list = Array.isArray(props.messages) ? props.messages : [];
+    const ids = list.map((m) => String(m.id ?? "")).filter(Boolean);
+    const marks = new Set(ids.length ? ids : list.length ? [`first:${list[0].role}:${String(list[0].content ?? "")}`] : []);
+    const before = epochRef.current.marks;
+    if (marks.size) {
+      let shared = false;
+      for (const m of marks)
+        if (before.has(m)) {
+          shared = true;
+          break;
+        }
+      if (!shared && before.size)
+        epochRef.current.epoch += 1;
+      epochRef.current.marks = marks;
+    }
+  }
+  const conversation = keyed !== void 0 ? `key:${keyed}` : `epoch:${epochRef.current.epoch}`;
+  const [ownShowErrors, setOwnShowErrors] = useState18({ conversation, show: false });
+  const showErrors = typeof props.showErrors === "boolean" ? props.showErrors : ownShowErrors.conversation === conversation && ownShowErrors.show;
+  const artifactFetch = useMemo9(() => props.artifactFetch ? boundedArtifactFetch(props.artifactFetch) : void 0, [props.artifactFetch, attachmentScope]);
+  const transcript = useMessageArtifacts(props.messages, artifactFetch, attachmentScope || "", props.attachmentRun);
   const [sendPending, setSendPending] = useState18(false);
   const [cancelPending, setCancelPending] = useState18(false);
   const [attachPending, setAttachPending] = useState18(false);
   const [error, setError] = useState18(null);
+  const [unsent, setUnsent] = useState18([]);
+  const unsentRef = useRef14(unsent);
+  unsentRef.current = unsent;
+  const stepUnsent = (step) => setUnsent((list) => unsentStep(list, step));
+  const latest = useRef14({ draft: props.draft, conversation, messages: props.messages });
+  latest.current = { draft: props.draft, conversation, messages: props.messages };
+  const unsentSeq = useRef14(0);
   const [steerMode, setSteerMode] = useState18(() => props.steer?.modes?.[0] || "guide");
   const [steerStatus, setSteerStatus] = useState18(null);
   const [copyState, setCopyState] = useState18("idle");
@@ -4593,6 +4842,7 @@ function WorkflowChat(props) {
   const sendAbortRef = useRef14(null);
   const mountedRef = useRef14(true);
   const sendInFlightRef = useRef14(false);
+  const inFlightRef = useRef14(null);
   const cancelInFlightRef = useRef14(false);
   const attachInFlightRef = useRef14(false);
   const sendSequenceRef = useRef14(0);
@@ -4774,86 +5024,262 @@ function WorkflowChat(props) {
     disabled ? "is-disabled" : ""
   ].filter(Boolean).join(" "), "aria-hidden": "true", children: [_jsx23("span", { className: "pc-workflow-chat__dropzone-icon", children: _jsx23(Icon13, { name: "paperclip", size: 18 }) }), _jsxs19("span", { className: "pc-workflow-chat__dropzone-text", children: [_jsx23("strong", { children: disabled ? "Attachments are unavailable right now" : dropZoneLabel(drag.count) }), disabled ? null : _jsx23("span", { children: drag.over ? "Release to upload to this conversation" : "Drop anywhere on the conversation" })] })] }) : null;
   const liveMessage = drag ? disabled ? "Attachments are unavailable right now" : dropZoneLabel(drag.count) : announcement;
-  const submitSteer = async (draft) => {
-    if (!steer)
-      return;
-    const mode = activeSteerMode;
+  const deliver = async (text6, held, retry2, given) => {
+    const avatar = Boolean(props.avatarConversation);
+    const asked = conversation;
+    if (retry2 && retry2.conversation !== asked)
+      return "held";
+    const block = attachmentItems.length ? unattachedSendBlock(attachmentItems) : null;
+    if (block && !retry2) {
+      if (given)
+        toBox(text6);
+      setError({ action: "blocked", message: block, retry: false });
+      return "held";
+    }
+    const route = retry2 ? retry2.route : steering ? { kind: "steer", mode: activeSteerMode } : { kind: "send" };
+    const sentPayload = retry2 ? retry2.mentions : given ? given.mentions ?? [] : sentMentions(text6);
+    const list = Array.isArray(props.messages) ? props.messages : [];
+    const entry = retry2 ?? {
+      id: `unsent:${++unsentSeq.current}`,
+      conversation: asked,
+      text: text6,
+      chips: mentionsInText(text6, held),
+      mentions: sentPayload,
+      route,
+      reason: "",
+      sending: false,
+      after: list.length ? String(list[list.length - 1].id ?? "") || null : null
+    };
+    const here = () => latest.current.conversation === asked;
+    const failed = (reason) => {
+      if (avatar) {
+        if (given && here())
+          toBox(text6);
+        return void setError({ action: "send", message: reason });
+      }
+      stepUnsent({ type: "failed", entry: { ...entry, reason } });
+      const box = String(latest.current.draft || "").trim();
+      if (!retry2 && latest.current.conversation === asked && box && (box === text6.trim() || given && text6.trim().startsWith(box))) {
+        props.onDraftChange("");
+        if (entry.chips.length)
+          setMentions((now) => mentionsAfterSend(now, entry.chips, []));
+      }
+    };
+    if (block)
+      return failed(block), "failed";
+    if (route.kind === "steer" && !steer)
+      return failed("The run this message was written for has ended. Edit it to send it as a new message."), "failed";
+    let outcome = "sent";
     const sequence = ++sendSequenceRef.current;
+    const abort = new AbortController();
+    if (route.kind === "send")
+      sendAbortRef.current = abort;
+    let settle = () => void 0;
+    inFlightRef.current = new Promise((r) => settle = r);
     sendInFlightRef.current = true;
     setError(null);
     setSteerStatus(null);
     setSendPending(true);
-    const held = mentionsOn ? mentions : [];
+    if (retry2)
+      stepUnsent({ type: "retrying", id: retry2.id });
+    const current = () => mountedRef.current && sendSequenceRef.current === sequence;
     try {
-      const result = await steer.onSteer(draft, mode, { mentions: sentMentions(draft) });
-      if (!mountedRef.current || sendSequenceRef.current !== sequence)
-        return;
-      if (!result?.accepted && !result?.duplicate) {
-        setError({
-          action: "steer",
-          message: "the gateway did not accept this message (accepted=false)."
-        });
-        return;
+      let result;
+      if (route.kind === "steer" && steer) {
+        const answer = await steer.onSteer(text6, route.mode, { mentions: sentPayload });
+        if (!answer?.accepted && !answer?.duplicate)
+          throw new Error("The gateway did not accept this message.");
+        if (current())
+          setSteerStatus({ mode: route.mode, ...typeof answer.seq === "number" ? { seq: answer.seq } : {}, duplicate: Boolean(answer.duplicate) });
+        if (current() && !retry2 && !unsentMentionsOf(answer)?.length)
+          props.onDraftChange("");
+        result = answer;
+      } else {
+        result = await props.onSend(text6, { signal: abort.signal, mentions: sentPayload });
       }
-      setSteerStatus({
-        mode,
-        ...typeof result.seq === "number" ? { seq: result.seq } : {},
-        duplicate: Boolean(result.duplicate)
-      });
-      settleMentions(held, result, false);
-      if (!unsentMentionsOf(result)?.length)
-        props.onDraftChange("");
+      if (retry2) {
+        stepUnsent({ type: "sent", id: retry2.id });
+        const keep = unsentMentionsOf(result);
+        if (keep?.length && current()) {
+          const names = new Set(keep.map((m) => `${m.kind}:${m.id}`));
+          restore(retry2.text, retry2.chips.filter((c) => names.has(`${c.kind}:${c.id}`)));
+          setError({ action: "partial", message: "Not everyone you named got it. Their names are back in the message box.", retry: true });
+        }
+      } else if (current())
+        settleMentions(held, result, false);
     } catch (reason) {
-      if (mountedRef.current && sendSequenceRef.current === sequence) {
-        setError({ action: "steer", message: messageFor(reason) });
-        settleMentions(held, reason, true);
+      if (abort.signal.aborted || isStoppedSend(reason)) {
+        outcome = "stopped";
+        if (retry2)
+          stepUnsent({ type: "stopped", id: retry2.id });
+        else if (current())
+          settleMentions(held, reason, true);
+        if (given && current()) {
+          if (here())
+            toBox(text6);
+          else
+            outcome = "moved";
+        }
+      } else if (unsentMentionsOf(reason) !== null) {
+        outcome = "partial";
+        if (retry2) {
+          stepUnsent({ type: "drop", id: retry2.id });
+          const keep = unsentMentionsOf(reason) ?? [];
+          const names = new Set(keep.map((m) => `${m.kind}:${m.id}`));
+          if (current() && keep.length)
+            restore(retry2.text, retry2.chips.filter((c) => names.has(`${c.kind}:${c.id}`)));
+        }
+        if (current()) {
+          setError({ action: "partial", message: messageFor(reason), retry: Boolean(unsentMentionsOf(reason)?.length) });
+          if (!retry2)
+            settleMentions(held, reason, true);
+        }
+      } else {
+        outcome = "failed";
+        if (mountedRef.current)
+          failed(messageFor(reason));
       }
     } finally {
-      if (mountedRef.current && sendSequenceRef.current === sequence) {
+      if (sendAbortRef.current === abort)
+        sendAbortRef.current = null;
+      if (current()) {
         sendInFlightRef.current = false;
         setSendPending(false);
       }
+      settle();
     }
+    return outcome;
   };
+  const toBox = (text6) => {
+    const box = String(latest.current.draft || "").trim();
+    if (box === text6.trim())
+      return;
+    if (box && text6.trim().startsWith(box))
+      props.onDraftChange(text6);
+    else
+      restore(text6, []);
+  };
+  const hostPending = useRef14(/* @__PURE__ */ new Map());
+  const hostAttempt = async (text6, opts) => {
+    while (sendInFlightRef.current && inFlightRef.current)
+      await inFlightRef.current.catch(() => void 0);
+    const c = hostCtx.current;
+    if (!mountedRef.current)
+      return "stopped";
+    if (c.disabled || c.cannotSend) {
+      c.toBox(text6);
+      return "held";
+    }
+    return c.deliver(text6, [], null, { mentions: c.mentionsUsable ? opts?.mentions ?? [] : [] });
+  };
+  const hostSend = (text6, opts) => {
+    const key = String(text6 || "").trim();
+    if (!key)
+      return Promise.resolve("held");
+    const pending = hostPending.current.get(key);
+    if (pending)
+      return pending;
+    const run = hostAttempt(text6, opts).finally(() => hostPending.current.delete(key));
+    hostPending.current.set(key, run);
+    return run;
+  };
+  const hostCtx = useRef14({ disabled, cannotSend: false, mentionsUsable: false, toBox, deliver });
+  hostCtx.current = { disabled, cannotSend: !steering && !props.sendWhileBusy && Boolean(props.busy), mentionsUsable: mentionsOn && !String(props.mentionsUnavailable || "").trim(), toBox, deliver };
+  if (props.sendRef)
+    props.sendRef.current = hostSend;
+  const sendRefProp = props.sendRef;
+  useEffect17(() => () => {
+    if (sendRefProp && sendRefProp.current)
+      sendRefProp.current = null;
+  }, [sendRefProp]);
   const submit = async () => {
     const draft = String(props.draft || "");
     if (disabled || sendInFlightRef.current || !draft.trim())
       return;
-    if (steering)
-      return void submitSteer(draft);
-    if (!props.sendWhileBusy && props.busy)
+    if (!steering && !props.sendWhileBusy && props.busy)
       return;
-    const block = attachmentItems.length ? unattachedSendBlock(attachmentItems) : null;
-    if (block) {
-      setError({ action: "send", message: block });
-      return;
-    }
-    const sequence = ++sendSequenceRef.current;
-    const abort = new AbortController();
-    sendAbortRef.current = abort;
-    sendInFlightRef.current = true;
-    setError(null);
-    setSteerStatus(null);
-    setSendPending(true);
-    const held = mentionsOn ? mentions : [];
-    try {
-      const result = await props.onSend(draft, { signal: abort.signal, mentions: sentMentions(draft) });
-      if (mountedRef.current && sendSequenceRef.current === sequence)
-        settleMentions(held, result, false);
-    } catch (reason) {
-      if (mountedRef.current && sendSequenceRef.current === sequence && !abort.signal.aborted)
-        setError({ action: "send", message: messageFor(reason) });
-      if (mountedRef.current && sendSequenceRef.current === sequence)
-        settleMentions(held, reason, true);
-    } finally {
-      if (sendAbortRef.current === abort)
-        sendAbortRef.current = null;
-      if (mountedRef.current && sendSequenceRef.current === sequence) {
-        sendInFlightRef.current = false;
-        setSendPending(false);
-      }
-    }
+    void await deliver(draft, mentionsOn ? mentions : [], null);
   };
+  const composerField = () => sectionRef.current?.querySelector(".pc-workflow-chat__composer textarea") ?? null;
+  const restore = (text6, chips) => {
+    const now = String(latest.current.draft || "");
+    const before = now.trim() ? `${now.replace(/\s+$/, "")}
+` : "";
+    const next = before + text6;
+    props.onDraftChange(next);
+    if (mentionsOn && chips.length)
+      setMentions((list) => mentionsWithInserted(next, list, before.length, chips));
+  };
+  const focusComposer = () => {
+    if (typeof window === "undefined")
+      return;
+    window.setTimeout(() => composerField()?.focus(), 0);
+  };
+  const entryOf = (m) => unsentRef.current.find((e) => e.id === m.id && e.conversation === conversation);
+  const retryUnsent = (m) => {
+    const entry = entryOf(m);
+    if (!entry || entry.sending || disabled || sendInFlightRef.current)
+      return;
+    if (entry.route.kind === "send" && props.busy && !props.sendWhileBusy)
+      return;
+    void deliver(entry.text, [], entry);
+  };
+  const editUnsent = (m) => {
+    const entry = entryOf(m);
+    if (!entry || entry.sending)
+      return;
+    restore(entry.text, entry.chips);
+    stepUnsent({ type: "drop", id: entry.id });
+    focusComposer();
+  };
+  const discardUnsent = (m) => {
+    const entry = entryOf(m);
+    if (!entry || entry.sending)
+      return;
+    stepUnsent({ type: "drop", id: entry.id });
+    focusComposer();
+  };
+  const unsentActions = useRef14({ retry: retryUnsent, edit: editUnsent, discard: discardUnsent });
+  unsentActions.current = { retry: retryUnsent, edit: editUnsent, discard: discardUnsent };
+  useEffect17(() => {
+    const list = Array.isArray(props.messages) ? props.messages : [];
+    setUnsent((all) => {
+      const next = all.filter((e) => e.conversation !== conversation || e.sending || !unsentArrived(list, e));
+      return next.length === all.length ? all : next;
+    });
+  }, [props.messages, conversation]);
+  const lastConversation = useRef14(conversation);
+  useEffect17(() => {
+    const before = lastConversation.current;
+    lastConversation.current = conversation;
+    if (before !== conversation && before.startsWith("epoch:"))
+      stepUnsent({ type: "drop_conversation", conversation: before });
+  }, [conversation]);
+  const unsentBlocked = (m) => {
+    const entry = unsent.find((e) => e.id === m.id && e.conversation === conversation);
+    const own2 = (v) => typeof v === "string" && v.trim() ? v.trim() : "";
+    if (blocked)
+      return own2(props.blockedNotice) || "Sending is unavailable right now.";
+    if (disabled)
+      return "Sending is unavailable right now.";
+    if (sendPending)
+      return "Another message is being sent.";
+    if (!entry)
+      return false;
+    if (entry.route.kind === "send" && props.busy && !props.sendWhileBusy)
+      return own2(props.busyLabel) || "Wait for the current run to finish to send this again.";
+    return false;
+  };
+  const threadMessages = useMemo9(() => {
+    const here = unsent.filter((e) => e.conversation === conversation);
+    return withUnsentMessages(transcript.messages, here, (e) => ({
+      id: e.id,
+      role: "user",
+      content: e.text,
+      ...e.mentions.length ? { mentions: e.mentions } : {},
+      unsent: { reason: e.reason, ...e.sending ? { sending: true } : {} }
+    }));
+  }, [transcript.messages, unsent, conversation]);
   const cancel = async () => {
     if (disabled || cancelInFlightRef.current || !props.onCancel)
       return;
@@ -4898,7 +5324,7 @@ function WorkflowChat(props) {
   const retry = () => {
     if (!error)
       return;
-    if (error.action === "send" || error.action === "steer")
+    if (error.action === "send" || error.action === "partial")
       void submit();
     if (error.action === "cancel")
       void cancel();
@@ -4944,17 +5370,32 @@ function WorkflowChat(props) {
   ].filter(Boolean).join(" "), "aria-label": "Workflow chat", "data-stream-replies": props.streamReplies || "gateway_default", children: [props.header || toolbarRow ? _jsxs19("header", { className: [
     "pc-workflow-chat__header",
     toolbarRow ? "pc-workflow-chat__header--toolbar" : ""
-  ].filter(Boolean).join(" "), children: [props.header ? _jsx23("div", { className: "pc-workflow-chat__header-main", children: props.header }) : null, toolbarRow] }) : null, _jsx23("div", { className: "pc-workflow-chat__transcript", children: _jsxs19(ArtifactFetchContext.Provider, { value: artifactFetch, children: [transcript.error && _jsxs19("p", { role: "status", className: "pc-workflow-chat__error", children: [transcript.error, " ", _jsx23("button", { type: "button", onClick: transcript.retry, children: "Retry attachment check" })] }), props.avatarConversation ? _jsx23(AvatarConversation, { ...props.avatarConversation, messages: transcript.messages, messageProps: {
+  ].filter(Boolean).join(" "), children: [props.header ? _jsx23("div", { className: "pc-workflow-chat__header-main", children: props.header }) : null, toolbarRow] }) : null, _jsx23("div", { className: "pc-workflow-chat__transcript", children: _jsxs19(ArtifactFetchContext.Provider, { value: artifactFetch, children: [transcript.error && _jsxs19("p", { role: "status", className: "pc-workflow-chat__error", children: [transcript.error, " ", _jsx23("button", { type: "button", onClick: transcript.retry, children: "Retry attachment check" })] }), props.avatarConversation ? _jsx23(AvatarConversation, { ...props.avatarConversation, sessionKey: props.avatarConversation.sessionKey ?? keyed ?? "", messages: transcript.messages, messageProps: {
     ...props.messageProps,
     ...props.messageProps?.renderFooter ? { renderFooter: (m) => props.messageProps.renderFooter(props.messages.find((original) => original === m || original.id && original.id === m.id) || m) } : {},
     ...props.renderMarkdown ? { renderMarkdown: props.renderMarkdown } : {}
-  }, attended: Boolean(props.draft.trim()), interactionId: props.interaction ? `${props.interaction.kind}:${props.interaction.id}` : "", interaction: _jsxs19(_Fragment9, { children: [props.interaction ? _jsx23(WorkflowInteractionPanel, { interaction: props.interaction, disabled, variant: "conversation", onReviewTechnical: props.avatarConversation.onTechnicalView }) : null, blocked ? _jsx23("div", { className: "pc-workflow-chat__blocked", role: "status", children: props.blockedNotice }) : null] }) }) : _jsx23(ChatThread, { messages: transcript.messages, empty: props.emptyState, autoScroll: true, openAt: props.openAt, ...props.earlier ? { earlier: props.earlier } : {}, messageProps: {
+  }, attended: Boolean(props.draft.trim()), interactionId: props.interaction ? `${props.interaction.kind}:${props.interaction.id}` : "", interaction: _jsxs19(_Fragment9, { children: [props.interaction ? _jsx23(WorkflowInteractionPanel, { interaction: props.interaction, disabled, variant: "conversation", onReviewTechnical: props.avatarConversation.onTechnicalView }) : null, blocked ? _jsx23("div", { className: "pc-workflow-chat__blocked", role: "status", children: props.blockedNotice }) : null] }) }) : _jsx23(ChatThread, { messages: threadMessages, empty: props.emptyState, autoScroll: true, openAt: props.openAt, showErrors, onShowErrorsChange: (next) => {
+    setOwnShowErrors({ conversation, show: next });
+    props.onShowErrorsChange?.(next);
+  }, ...props.errorWords ? { errorWords: props.errorWords } : {}, ...props.keepVisible ? { keepVisible: props.keepVisible } : {}, ...props.unreadIds ? { unreadIds: props.unreadIds } : {}, ...props.renderUnreadMarker ? { renderUnreadMarker: props.renderUnreadMarker } : {}, ...props.earlier ? { earlier: props.earlier } : {}, messageProps: {
     ...props.messageProps,
+    onRetryUnsent: (m) => unsentActions.current.retry(m),
+    onEditUnsent: (m) => unsentActions.current.edit(m),
+    onDiscardUnsent: (m) => unsentActions.current.discard(m),
+    unsentDisabled: unsentBlocked,
+    ...props.unsentWords ? { unsentWords: props.unsentWords } : {},
     ...props.messageProps?.renderFooter ? {
       renderFooter: (m) => props.messageProps.renderFooter(props.messages.find((original) => original === m || original.id && original.id === m.id) || m)
     } : {},
     ...props.renderMarkdown ? { renderMarkdown: props.renderMarkdown } : {}
-  }, after: _jsxs19(_Fragment9, { children: [props.working && !props.interaction ? _jsx23("div", { className: "pc-chat-working", children: _jsx23(WorkingDots, { label: props.workingLabel || "Working" }) }) : null, props.interaction ? _jsx23(WorkflowInteractionPanel, { interaction: props.interaction, disabled }) : null, blocked ? _jsx23("div", { className: "pc-workflow-chat__blocked", role: "status", children: props.blockedNotice }) : null] }), afterKey: `${props.interaction ? `${props.interaction.kind}:${props.interaction.id}` : ""}:${blocked ? "blocked" : ""}:${props.working && !props.interaction ? "working" : ""}` })] }, props.attachmentScope) }), error ? _jsxs19("div", { className: "pc-workflow-chat__error", role: "alert", children: [_jsxs19("span", { children: ["Could not", " ", error.action === "send" ? "send this message" : error.action === "steer" ? props.avatarConversation ? "send this message" : activeSteerMode === "queue" ? "queue this message" : "steer the run" : error.action === "attach" ? "attach a file" : error.action === "toolbar" ? "complete that action" : "stop the run", ": ", error.message] }), error.action !== "toolbar" ? _jsx23("button", { type: "button", onClick: retry, disabled, children: "Try again" }) : null] }) : null, props.composer === false ? null : _jsxs19("div", { className: "pc-workflow-chat__composer", children: [_jsx23(ChatComposer, { variant: props.composerVariant, value: props.draft, onChange: (draft) => {
+  }, after: _jsxs19(_Fragment9, { children: [props.working && !props.interaction ? _jsx23("div", { className: "pc-chat-working", children: _jsx23(WorkingDots, { label: props.workingLabel || "Working" }) }) : null, props.interaction ? _jsx23(WorkflowInteractionPanel, { interaction: props.interaction, disabled }) : null, blocked ? _jsx23("div", { className: "pc-workflow-chat__blocked", role: "status", children: props.blockedNotice }) : null] }), afterKey: `${props.interaction ? `${props.interaction.kind}:${props.interaction.id}` : ""}:${blocked ? "blocked" : ""}:${props.working && !props.interaction ? "working" : ""}` })] }, attachmentScope) }), error ? _jsxs19("div", { className: "pc-workflow-chat__error", role: "alert", children: [_jsxs19("span", { children: [{
+    send: "Could not send this message: ",
+    blocked: "",
+    attach: "Could not attach a file: ",
+    toolbar: "Could not complete that action: ",
+    cancel: "Could not stop the run: ",
+    partial: "Your message was sent, but: "
+  }[error.action], error.message] }), error.action !== "toolbar" && error.retry !== false ? _jsx23("button", { type: "button", onClick: retry, disabled, children: "Try again" }) : null] }) : null, props.composer === false ? null : _jsxs19("div", { className: "pc-workflow-chat__composer", children: [_jsx23(ChatComposer, { variant: props.composerVariant, value: props.draft, onChange: (draft) => {
     if (props.avatarConversation)
       props.avatarConversation.onInterruptSpeech?.();
     props.onDraftChange(draft);
@@ -4963,10 +5404,10 @@ function WorkflowChat(props) {
     mentions,
     onMentionsChange: setMentions,
     mentionNotice: props.mentionNotice,
-    mentionSessionKey: props.mentionSessionKey,
+    mentionSessionKey,
     mentionsUnavailable: props.mentionsUnavailable,
     mentionStatus: props.mentionStatus
-  } : {}, placeholder: props.placeholder || "Send a message", ariaLabel: "Message", disabled, busy: composerBusyNow, stop: props.onCancel && props.composerVariant !== "legacy" ? { active: stopActive, stopping: cancelPending || stopping, onStop: () => void cancel() } : void 0, sendLabel: steering ? steerLabel : props.sendLabel, busyLabel: steering ? props.avatarConversation ? "Sending\u2026" : activeSteerMode === "queue" ? "Queueing\u2026" : "Steering\u2026" : props.busyLabel, rows: 2, onAttach: props.onAttach ? () => void attach() : void 0, attachLabel: "Attach file", attachPending, leading: props.attachments || attachmentItems.length ? _jsxs19("div", { className: "pc-workflow-chat__attachments", children: [attachmentItems.length ? _jsx23(ComposerAttachmentChips, { items: attachmentItems, onRemove: props.onRemoveAttachment, onRetry: props.onRetryAttachment, disabled }) : null, props.attachments] }) : null, overlay: dropZone, onPaste: acceptsFiles ? onPaste : void 0, actions: _jsxs19(_Fragment9, { children: [props.composerExtras, steering && steerModes.length > 1 ? _jsx23("span", { className: "pc-workflow-chat__steer-modes", role: "group", "aria-label": "While the run is busy", children: steerModes.map((mode) => _jsx23("button", { type: "button", className: "pc-workflow-chat__steer-mode", "data-steer-mode": mode, "aria-pressed": activeSteerMode === mode, disabled: disabled || sendPending, onClick: () => setSteerMode(mode), children: mode === "queue" ? "Queue next turn" : "Guide this run" }, mode)) }) : null] }), trailingActions: props.composerTrailingActions || props.composerVariant === "legacy" && sending && props.onCancel ? _jsxs19(_Fragment9, { children: [props.composerTrailingActions, props.composerVariant === "legacy" && sending && props.onCancel ? _jsxs19("button", { type: "button", className: "pc-workflow-chat__stop", disabled: disabled || cancelPending || stopping, onClick: () => void cancel(), children: [_jsx23(Icon13, { name: "x", size: 14 }), _jsx23("span", { children: cancelPending || stopping ? "Stopping\u2026" : "Stop" })] }) : null] }) : void 0 }), steer ? _jsx23("div", { className: "pc-workflow-chat__steer-status", role: "status", "aria-live": "polite", children: steerNote }) : null, acceptsFiles ? _jsx23("div", { className: "pc-sr-only", role: "status", "aria-live": "polite", children: liveMessage }) : null] }), props.footer ? _jsx23("footer", { className: "pc-workflow-chat__footer", children: props.footer }) : null] });
+  } : {}, placeholder: props.placeholder || "Send a message", ariaLabel: "Message", disabled, busy: composerBusyNow, stop: props.onCancel && props.composerVariant !== "legacy" ? { active: stopActive, stopping: cancelPending || stopping, onStop: () => void cancel() } : void 0, sendLabel: steering ? steerLabel : props.sendLabel, busyLabel: steering ? props.avatarConversation ? "Sending\u2026" : activeSteerMode === "queue" ? "Queueing\u2026" : "Steering\u2026" : props.busyLabel, rows: props.composerRows ?? 2, onAttach: props.onAttach ? () => void attach() : void 0, attachLabel: "Attach file", attachPending, leading: props.attachments || attachmentItems.length ? _jsxs19("div", { className: "pc-workflow-chat__attachments", children: [attachmentItems.length ? _jsx23(ComposerAttachmentChips, { items: attachmentItems, onRemove: props.onRemoveAttachment, onRetry: props.onRetryAttachment, disabled }) : null, props.attachments] }) : null, overlay: dropZone, onPaste: acceptsFiles ? onPaste : void 0, actions: _jsxs19(_Fragment9, { children: [props.composerExtras, steering && steerModes.length > 1 ? _jsx23("span", { className: "pc-workflow-chat__steer-modes", role: "group", "aria-label": "While the run is busy", children: steerModes.map((mode) => _jsx23("button", { type: "button", className: "pc-workflow-chat__steer-mode", "data-steer-mode": mode, "aria-pressed": activeSteerMode === mode, disabled: disabled || sendPending, onClick: () => setSteerMode(mode), children: mode === "queue" ? "Queue next turn" : "Guide this run" }, mode)) }) : null] }), trailingActions: props.composerTrailingActions || props.composerVariant === "legacy" && sending && props.onCancel ? _jsxs19(_Fragment9, { children: [props.composerTrailingActions, props.composerVariant === "legacy" && sending && props.onCancel ? _jsxs19("button", { type: "button", className: "pc-workflow-chat__stop", disabled: disabled || cancelPending || stopping, onClick: () => void cancel(), children: [_jsx23(Icon13, { name: "x", size: 14 }), _jsx23("span", { children: cancelPending || stopping ? "Stopping\u2026" : "Stop" })] }) : null] }) : void 0 }), steer ? _jsx23("div", { className: "pc-workflow-chat__steer-status", role: "status", "aria-live": "polite", children: steerNote }) : null, acceptsFiles ? _jsx23("div", { className: "pc-sr-only", role: "status", "aria-live": "polite", children: liveMessage }) : null] }), props.footer ? _jsx23("footer", { className: "pc-workflow-chat__footer", children: props.footer }) : null] });
 }
 
 // dist/use_workflow_session.js
@@ -8380,7 +8821,10 @@ function presentInteraction(input, controller, options = {}) {
 }
 export {
   AvatarConversation,
+  CHAT_ERROR_WORDS,
+  CHAT_JUMP_WORDS,
   CHAT_NOTICE_WORDS,
+  CHAT_UNSENT_WORDS,
   ChatAuthorMark,
   ChatComposer,
   ChatMentionChip,
@@ -8396,6 +8840,7 @@ export {
   WorkingDots,
   chatAuthorOf,
   chatAuthorView,
+  chatHiddenErrors,
   chatNoticeView,
   chatNoticesOf,
   conversationCueStep,

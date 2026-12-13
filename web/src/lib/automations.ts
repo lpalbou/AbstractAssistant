@@ -156,3 +156,26 @@ export function waitingRun(rows: OccurrenceRow[]): OccurrenceRow | null {
   const waiting = occurrenceViews(rows).filter((v) => v.tone === "waiting");
   return waiting.length ? waiting[waiting.length - 1].row : null;
 }
+
+/**
+ * "Talk about its latest run" (panel-chat `AutomationChat.onTalk`): the words not sent yet keep the
+ * run they were written for and their first request id, so a Retry (the same words) asks that run
+ * once, even when the first attempt reached the gateway (`request_id` is its idempotency key), and
+ * never a newer run. `done` forgets them once they went.
+ */
+export class TalkAttempts {
+  private readonly held = new Map<string, { index: number; requestId: string }>();
+  constructor(private readonly mint: () => string) {}
+  attempt(automationId: string, index: number, text: string): { key: string; index: number; requestId: string } {
+    const key = JSON.stringify([automationId, text.trim()]);
+    let first = this.held.get(key);
+    if (!first) {
+      first = { index, requestId: this.mint() };
+      this.held.set(key, first);
+    }
+    return { key, ...first };
+  }
+  done(key: string): void {
+    this.held.delete(key);
+  }
+}

@@ -1,6 +1,5 @@
-import { AutomationChat, automationAnswerMessageId as answerId, renderAutomationText, type RunContextReader } from "@abstractframework/panel-chat";
+import { AutomationView, automationAnswerMessageId as answerId, renderAutomationText, type RunContextReader } from "@abstractframework/panel-chat";
 import {
-  AutomationHeaderCard,
   Icon,
   automationToolModes,
   describeToolCall,
@@ -28,7 +27,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AssistantHost } from "../host";
 import type { GatewayClient } from "../gateway/client";
 import { automationTrust, setAutomationTrust } from "../lib/automation_tools";
-import { RUNS_SHOWN, mergeRuns, waitingRun, withKeptLive } from "../lib/automations";
+import { RUNS_SHOWN, TalkAttempts, mergeRuns, waitingRun, withKeptLive } from "../lib/automations";
+import { LostSendNotes, type LostSend } from "./LostSendNote";
 import { answerToolWait, automationErrorText, type Automations } from "./useAutomations";
 
 /** The automation's task (what it is asked each run), from its definition. */
@@ -62,6 +62,16 @@ export function AutomationPage(props: {
   onEdit: () => void;
   /** A conversation was started (about this automation, or a run to answer): open it. */
   onOpenConversation: (sessionId: string, runId: string) => void;
+  /** Earlier failed runs shown (the app's one choice, `useShowErrors`). */
+  showErrors: boolean;
+  onShowErrorsChange: (show: boolean) => void;
+  /** A "Talk about its latest run" that failed after this page was left: the app keeps it. */
+  onSendLost: (text: string, reason: string) => void;
+  /** Such messages, from any page, one each: shown with this automation's notes. */
+  lostSends: readonly LostSend[];
+  onDismissLostSend: (key: string) => void;
+  /** A message went: a kept copy of the same words here is no longer lost. */
+  onSendWent: (text: string) => void;
 }) {
   const { api, replace, catalog, models, approveTrusted, trustScope } = props.automations;
   const { client, host } = props;
@@ -75,6 +85,8 @@ export function AutomationPage(props: {
   const [note, setNote] = useState("");
   const [starting, setStarting] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
+  const talks = useRef<TalkAttempts | null>(null);
+  if (!talks.current) talks.current = new TalkAttempts(() => crypto.randomUUID());
   const [tools, setTools] = useState<ToolCatalogItem[]>([]);
   const [sources, setSources] = useState<TriggerSourceEntry[]>([]);
   const [trust, setTrust] = useState<string[]>(() => automationTrust(trustScope, props.summary.automation_id));
@@ -267,8 +279,11 @@ export function AutomationPage(props: {
   };
   const waiting = toolWait ? null : waitingRun(started);
 
-  const notes = trust.length > 0 || toolWait || waiting || note ? (
+  // What needs the person (a message not sent, a run's tool request, a run waiting, a refusal) stays
+  // in view under the thread: in the compact header the view's notes ride behind Controls.
+  const needsYou = toolWait || waiting || note || props.lostSends.length ? (
     <div className="aa-chat__notes">
+      {props.lostSends.length ? <LostSendNotes lost={props.lostSends} onDismiss={props.onDismissLostSend} /> : null}
       {toolWait && (
         <div className="aa-approval" role="group" aria-label="A run asks for approval">
           <p className="aa-approval__title">A run asks to:</p>
@@ -286,7 +301,13 @@ export function AutomationPage(props: {
           <button type="button" className="aa-link" onClick={() => void answer(waiting)}>Answer</button>
         </p>
       ) : null}
-      {trust.length > 0 && (
+      {note ? <p className="aa-note aa-note--error" role="alert">{note}</p> : null}
+    </div>
+  ) : null;
+  // What this browser allows for its runs: information, in the view's notes (by the header).
+  const allowed = trust.length > 0 ? (
+    <div className="aa-chat__notes">
+      {(
         <div className="aa-trust" role="group" aria-label="Allowed for its runs">
           <p className="aa-trust__title"><Icon name="check" size={14} /> Allowed for its runs</p>
           <p>{trust.map(readableKey).join(", ")}</p>
@@ -294,53 +315,69 @@ export function AutomationPage(props: {
           <button type="button" className="aa-button" onClick={askAgain}>Ask again</button>
         </div>
       )}
-      {note ? <p className="aa-note aa-note--error" role="alert">{note}</p> : null}
     </div>
   ) : null;
 
   return (
     <div className="aa-automation-page" data-automation-id={id}>
-      <AutomationHeaderCard
-        className="aa-automation-headcard"
-        summary={summary}
-        {...(definition ? { definition } : {})}
-        occurrences={runs ?? []}
-        triggerSources={sources}
-        busy={busy}
-        {...(error ? { error } : {})}
-        onRevise={async (changes, expectedRevision, meta) => {
-          const receipt = await api.reviseAutomation(id, { changes, ...(expectedRevision !== null ? { expected_revision: expectedRevision } : {}), ...(meta ? { command_id: meta.command_id } : {}) });
-          await reread();
-          return receipt;
+      {/* panel-chat's AutomationView: the header card above, the runs below as the page's one scroll
+          surface keeping most of the height (one header row with Controls otherwise). What needs the
+          person stays under the thread (the chat's footer); "Allowed for its runs" is in the notes. */}
+      <AutomationView
+        {...(allowed ? { notes: allowed } : {})}
+        header={{
+          className: "aa-automation-headcard",
+          summary,
+          ...(definition ? { definition } : {}),
+          occurrences: runs ?? [],
+          triggerSources: sources,
+          busy,
+          ...(error ? { error } : {}),
+          onRevise: async (changes, expectedRevision, meta) => {
+            const receipt = await api.reviseAutomation(id, { changes, ...(expectedRevision !== null ? { expected_revision: expectedRevision } : {}), ...(meta ? { command_id: meta.command_id } : {}) });
+            await reread();
+            return receipt;
+          },
+          onCommand,
+          modelPickerOptions,
+          toolCatalog: tools,
+          previewSchedule: api.previewSchedule,
+          // Edit is this app's page (its Active switch, the title that follows the task): the card's
+          // Edit button and its chips open it, never the card's own dialog.
+          editOpen: false,
+          onEditOpenChange: (open) => { if (open) props.onEdit(); },
+          renderText: renderAutomationText,
         }}
-        onCommand={onCommand}
-        modelPickerOptions={modelPickerOptions}
-        toolCatalog={tools}
-        previewSchedule={api.previewSchedule}
-        // Edit is this app's page (its Active switch, the title that follows the task): the card's
-        // Edit button and its chips open it, never the card's own dialog.
-        editOpen={false}
-        onEditOpenChange={(open) => { if (open) props.onEdit(); }}
-        renderText={renderAutomationText}
-      />
-      <AutomationChat
-        className="aa-chat aa-automation-chat"
-        summary={summary}
-        occurrences={runs ?? []}
-        loading={runs === null}
-        {...(cursor ? { onLoadEarlier: () => void loadEarlier(), loadingEarlier: earlier } : {})}
-        fetchGateway={client.fetchGateway}
-        messageProps={messageProps}
-        onTalk={async (text, index) => {
-          const s = await api.discuss(id, { occurrence_index: index, prompt: text });
-          props.onOpenConversation(s.session_id, s.run_id);
+        chat={{
+          className: "aa-chat aa-automation-chat",
+          summary,
+          occurrences: runs ?? [],
+          loading: runs === null,
+          ...(cursor ? { onLoadEarlier: () => void loadEarlier(), loadingEarlier: earlier } : {}),
+          fetchGateway: client.fetchGateway,
+          messageProps,
+          showErrors: props.showErrors,
+          onShowErrorsChange: props.onShowErrorsChange,
+          onTalk: async (text, index) => {
+            // A Retry asks the run the words were written for, with the first attempt's request id.
+            const a = talks.current!.attempt(id, index, text);
+            try {
+              const s = await api.discuss(id, { occurrence_index: a.index, prompt: text, request_id: a.requestId });
+              talks.current!.done(a.key);
+              props.onSendWent(text);
+              props.onOpenConversation(s.session_id, s.run_id);
+            } catch (e) {
+              if (!mounted.current) props.onSendLost(text, automationErrorText(e));
+              throw e;
+            }
+          },
+          readRunContext,
+          ...(needsYou ? { footer: needsYou } : {}),
+          onSeen: async (seen) => {
+            await api.markSeen(id, seen);
+            await reread();
+          },
         }}
-        readRunContext={readRunContext}
-        onSeen={async (seen) => {
-          await api.markSeen(id, seen);
-          await reread();
-        }}
-        footer={notes}
       />
     </div>
   );

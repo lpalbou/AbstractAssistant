@@ -6,6 +6,49 @@ in the repository [CHANGELOG](../CHANGELOG.md). Release tags for this package ar
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-14
+
+Built on `@abstractframework/ui-kit` 0.9.33 and `@abstractframework/panel-chat` 0.9.18 from npm; the
+`src/vendor` snapshots (`abstractchat`, `abstractdocs`, `abstractsessions`) are re-synced from the
+same AbstractUIC release (0.10.28); `abstractvoice` and `abstractavatar` were re-synced and did not change.
+
+### Changed
+
+- **Earlier errors are hidden, with one line to show them.** In the conversation and on an
+  automation's page, an error that is no longer the latest thing (a failed turn, an automation's
+  earlier failed runs) folds into one line at the top, "2 errors hidden · Show" ("3 failed runs
+  hidden, 1 new"); Show brings them back. The choice is one for the whole app, remembered per account
+  in this browser (hidden until you choose).
+- **A message that could not be sent stays in the conversation while you are in it.** It shows as
+  your message, "Not sent" with the reason, and **Retry** sends the same words once; **Edit** puts
+  them back in the message box, **Delete** removes it. The message box is emptied when it fails.
+  Opening another conversation or automation drops it (one refused after you left is kept, below).
+- **Jump to the beginning or the end** of every conversation (the main one, an automation's runs,
+  the Docs drawer): two round buttons at the bottom right while you scroll, at a fixed place that
+  covers no text; on a phone, side by side at the bottom edge.
+- **An automation's runs keep most of the height.** Its page is panel-chat's `AutomationView`: the
+  header card above, the runs below keeping at least 55% of the page; when the full card would leave
+  them less (a laptop at 650 px, a phone on its side) the header is one row with **Controls**, which
+  opens the card over the runs. What needs you (a run's tool request, a run waiting for you, a message
+  not sent) stays in view under the thread; "Allowed for its runs" is with the header. On a phone on
+  its side the app's own spacing is tighter, and on touch the message box is a 44 px target.
+- **Dictation that sends at once goes through the chat.** If it cannot be sent, it is the chat's own
+  "Not sent" message with Retry, Edit and Delete (the separate "Not sent: …" note is gone); if the
+  Assistant is busy, the words wait in the message box.
+- **Retry sends the same request.** Retry on "Talk about its latest run" asks the run the words were
+  written for, with the first attempt's request id. A successful send empties the message box only
+  if it still holds those words, so a Retry never erases what you typed since.
+- **A message is not lost when you leave.** A message that could not be sent after you opened another
+  conversation or automation is shown on the page you are on, once per message: where it was going,
+  why, your words, **Open it** (a conversation opens with them in the message box) and **Dismiss**;
+  it goes once the same words are sent there. Leaving a conversation while a message is being sent no
+  longer drops it: it is still sent.
+
+### Fixed
+
+- A long message no longer makes the conversation scroll sideways next to the jump buttons' gutter.
+- The conversation's toolbar buttons reach 44 px on every touch screen, not only below 768 px.
+
 ## [0.3.0] - 2026-11-29
 
 Built on `@abstractframework/ui-kit` 0.9.31 and `@abstractframework/panel-chat` 0.9.16 from npm; the

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 export type AssistantPreferences = { design: string; animated: boolean };
 const KEY = "abstractassistant.companion";
@@ -35,4 +35,31 @@ export function useAssistantPreferences() {
     return () => window.removeEventListener("storage", sync);
   }, []);
   return { value, change, error };
+}
+
+const SHOW_ERRORS_KEY = "abstractassistant.showErrors";
+type ShowErrorsStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+const browserStorage = (): ShowErrorsStorage | null => { try { return localStorage; } catch { return null; } };
+
+/** Whether this account showed the earlier errors of its chats in this browser (default hidden). "" (no account) is never saved. */
+export function readShowErrors(scope: string, storage: ShowErrorsStorage | null = browserStorage()): boolean {
+  try { return Boolean(scope) && storage?.getItem(`${SHOW_ERRORS_KEY}:${scope}`) === "1"; } catch { return false; }
+}
+
+/** Remembers it; a browser that keeps nothing still applies the choice in this tab. */
+export function writeShowErrors(scope: string, show: boolean, storage: ShowErrorsStorage | null = browserStorage()): void {
+  if (!scope) return;
+  try { if (show) storage?.setItem(`${SHOW_ERRORS_KEY}:${scope}`, "1"); else storage?.removeItem(`${SHOW_ERRORS_KEY}:${scope}`); }
+  catch { /* Kept for this tab only. */ }
+}
+
+/**
+ * ONE choice for every chat of the app (conversation, automation): earlier errors shown or hidden
+ * behind the kit's line, per account (`sessionReadScope`) in this browser. The kit stores nothing.
+ */
+export function useShowErrors(scope: string): { value: boolean; change: (show: boolean) => void } {
+  const saved = useMemo(() => readShowErrors(scope), [scope]);
+  const [chosen, setChosen] = useState<{ scope: string; show: boolean } | null>(null);
+  const change = useCallback((show: boolean) => { setChosen({ scope, show }); writeShowErrors(scope, show); }, [scope]);
+  return { value: chosen?.scope === scope ? chosen.show : saved, change };
 }
