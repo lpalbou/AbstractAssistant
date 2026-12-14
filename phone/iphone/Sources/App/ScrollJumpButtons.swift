@@ -23,22 +23,48 @@ enum ScrollJump {
     /// Room kept after the content, so its last row (and its controls) scrolls clear of the band.
     static let band: CGFloat = tapSize
 
-    /// Whether the view is at its top and at its bottom, from the scroll offset and the container's
-    /// size with the insets added explicitly: right whatever `visibleRect` is relative to the insets.
-    /// At the top the offset is `-insetTop`; at the bottom it is `contentHeight + insetBottom -
-    /// containerHeight`.
+    /// Points from the content's end to the bottom of what the scroll view shows: the app's one
+    /// definition of "at the bottom", shared with following the bottom (`ConversationScrollView`).
+    /// At the bottom it is 0 whether `visibleRect` spans the insets (it then ends past the content)
+    /// or not (it ends at the content), and the band changes nothing: it is a content margin, an
+    /// inset, never part of `contentSize`. (CI 2026-12-14: offset + container size + insets did not
+    /// reach the end on the simulator; this definition is the one the follow logic proved.)
+    static func distanceToBottom(contentHeight: CGFloat, visibleMaxY: CGFloat) -> CGFloat {
+        max(0, contentHeight - visibleMaxY)
+    }
+    static func distanceToBottom(_ geometry: ScrollGeometry) -> CGFloat {
+        distanceToBottom(contentHeight: geometry.contentSize.height, visibleMaxY: geometry.visibleRect.maxY)
+    }
+
+    /// Whether the view is at its top and at its bottom. The top mirrors the bottom: `visibleRect`
+    /// starts at or above the content's start (`-insetTop` when it spans the insets, 0 when not).
     struct Edges: Equatable {
         var top = true
         var bottom = true
         init(top: Bool = true, bottom: Bool = true) { self.top = top; self.bottom = bottom }
-        init(offsetY: CGFloat, containerHeight: CGFloat, contentHeight: CGFloat, insetTop: CGFloat, insetBottom: CGFloat) {
-            top = offsetY + insetTop <= ScrollJump.tolerance
-            bottom = contentHeight + insetBottom - offsetY - containerHeight <= ScrollJump.tolerance
+        init(visibleMinY: CGFloat, visibleMaxY: CGFloat, contentHeight: CGFloat) {
+            top = visibleMinY <= ScrollJump.tolerance
+            bottom = ScrollJump.distanceToBottom(contentHeight: contentHeight, visibleMaxY: visibleMaxY) <= ScrollJump.tolerance
         }
         init(_ geometry: ScrollGeometry) {
-            self.init(offsetY: geometry.contentOffset.y, containerHeight: geometry.containerSize.height,
-                      contentHeight: geometry.contentSize.height,
-                      insetTop: geometry.contentInsets.top, insetBottom: geometry.contentInsets.bottom)
+            self.init(visibleMinY: geometry.visibleRect.minY, visibleMaxY: geometry.visibleRect.maxY,
+                      contentHeight: geometry.contentSize.height)
+        }
+    }
+
+    /// UI tests only (`--ui-test`): the live numbers, read by the tests when a button is not where
+    /// they expect it, so a failure says why.
+    static let probing = ProcessInfo.processInfo.arguments.contains("--ui-test")
+    struct Reading: Equatable {
+        var edges: Edges
+        var numbers = ""
+        init(_ geometry: ScrollGeometry) {
+            edges = Edges(geometry)
+            guard ScrollJump.probing else { return }
+            let g = geometry
+            numbers = String(format: "offset %.1f, container %.1f, content %.1f, insets %.1f/%.1f, visible %.1f…%.1f, distance %.1f",
+                             g.contentOffset.y, g.containerSize.height, g.contentSize.height, g.contentInsets.top,
+                             g.contentInsets.bottom, g.visibleRect.minY, g.visibleRect.maxY, ScrollJump.distanceToBottom(g))
         }
     }
 
@@ -75,6 +101,7 @@ private struct ScrollJumpButtons: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @State private var edges = ScrollJump.Edges()
+    @State private var numbers = ""
     @State private var scrolling = false
     @State private var shown = false
     @State private var pointedAt = false
@@ -84,7 +111,9 @@ private struct ScrollJumpButtons: ViewModifier {
     func body(content: Content) -> some View {
         content
             .contentMargins(.bottom, ScrollJump.band, for: .scrollContent)
-            .onScrollGeometryChange(for: ScrollJump.Edges.self, of: { ScrollJump.Edges($0) }) { _, new in edges = new }
+            .onScrollGeometryChange(for: ScrollJump.Reading.self, of: { ScrollJump.Reading($0) }) { _, new in
+                edges = new.edges; numbers = new.numbers
+            }
             .onScrollPhaseChange { _, phase in
                 scrolling = ScrollJump.isPersonScrolling(phase)
                 if scrolling { shown = true }
@@ -96,6 +125,13 @@ private struct ScrollJumpButtons: ViewModifier {
                 if !pointedAt { shown = false }
             }
             .overlay(alignment: .bottom) { buttons }
+            .overlay(alignment: .topLeading) {
+                if ScrollJump.probing {
+                    Color.clear.frame(width: 1, height: 1).accessibilityElement()
+                        .accessibilityLabel("Scroll geometry").accessibilityIdentifier("scroll.jump.geometry")
+                        .accessibilityValue(numbers + ", top \(edges.top), bottom \(edges.bottom), shown \(shown), scrolling \(scrolling)")
+                }
+            }
     }
 
     private var buttons: some View {

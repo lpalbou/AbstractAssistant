@@ -28,8 +28,7 @@ struct ConversationScrollView<Content: View>: View {
         .defaultScrollAnchor(.top, for: .alignment)
         .onScrollPhaseChange { _, phase, context in
             if phase == .idle, userDragging {
-                let geometry = context.geometry
-                following = geometry.contentSize.height - geometry.visibleRect.maxY < 72
+                following = ScrollJump.distanceToBottom(context.geometry) < 72
             }
             userScrolling = phase == .tracking || phase == .interacting || phase == .decelerating
             userDragging = phase == .interacting || phase == .decelerating
@@ -39,7 +38,7 @@ struct ConversationScrollView<Content: View>: View {
             TranscriptExtent(height: geometry.contentSize.height.rounded(),
                 viewport: geometry.containerSize.height.rounded(),
                 bottomInset: geometry.contentInsets.bottom.rounded(),
-                distance: max(0, geometry.contentSize.height - geometry.visibleRect.maxY))
+                distance: ScrollJump.distanceToBottom(geometry))
         } action: { old, new in
             extent = new
             // Programmatic scrolling and layout changes must never opt out of following.
