@@ -21,8 +21,9 @@
 
 /* An automation: the kit's header card, then the shared chat of its runs (nothing between). */
 .aa-automation-page { height: 100%; min-height: 0; display: flex; flex-direction: column; max-width: 1440px; margin: auto; width: 100%; }
-.aa-automation-page > .aa-automation-headcard { flex: 0 0 auto; margin: 16px 24px 0; }
-.aa-automation-page > .aa-chat { flex: 1 1 auto; min-height: 0; }
+/* panel-chat's AutomationView fills the page (it keeps the runs most of the height itself). */
+.aa-automation-page > .pc-automation-view { flex: 1 1 auto; min-height: 0; }
+.aa-automation-page .pc-automation-view__top { padding: 16px 24px 0; }
 
 /* A run's tool request (Deny · Approve all · Approve) and "Allowed for its runs" (Ask again). */
 .aa-approval, .aa-trust { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--aa-amber, var(--aa-border-strong)); border-radius: 14px; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
@@ -32,6 +33,20 @@
 .aa-trust__title { color: var(--aa-amber-text, var(--aa-text)); }
 .aa-trust__note { color: var(--aa-text-muted); font-size: 12px; }
 .aa-approval__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+/* The one-row request (a short pane: panel-chat's AutomationView sets data-short): what is asked,
+ * Approve, Deny, Details; Details opens the whole card (every call, Approve all). */
+.aa-approval__line, .aa-approval__details { display: none; }
+.pc-automation-view[data-short="true"] .aa-approval__details { display: inline-flex; }
+.pc-automation-view[data-short="true"] .aa-approval:not([data-open]) { flex-direction: row; align-items: center; gap: 8px; padding: 4px 4px 4px 12px; }
+.pc-automation-view[data-short="true"] .aa-approval:not([data-open]) :is(.aa-approval__title, .aa-approval__calls, .aa-approval__all) { display: none; }
+.pc-automation-view[data-short="true"] .aa-approval:not([data-open]) .aa-approval__line { display: flex; align-items: baseline; gap: 6px; flex: 1 1 auto; min-width: 0; }
+/* How many calls: never cut. What the first asks: up to two lines (the whole list is the tooltip and Details). */
+.aa-approval__count { flex: none; font-weight: 600; }
+.aa-approval__what { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.pc-automation-view[data-short="true"] .aa-approval:not([data-open]) .aa-approval__actions { flex-wrap: nowrap; flex: none; }
+.pc-automation-view[data-short="true"] .aa-approval:not([data-open]) .aa-approval__approve { order: 1; }
+.pc-automation-view[data-short="true"] .aa-approval:not([data-open]) .aa-approval__deny { order: 2; }
+.pc-automation-view[data-short="true"] .aa-approval:not([data-open]) .aa-approval__details { order: 3; }
 .aa-trust .aa-button { align-self: flex-start; }
 
 /* The New and Edit pages sit on a surface: the kit's Edit form expects one (its sticky bar is
@@ -58,7 +73,7 @@
   .aa-form-page { border: 0; }
   .aa-form { padding: 16px; }
   .aa-field input, .aa-field select, .aa-field textarea { font-size: 16px; }
-  .aa-automation-page > .aa-automation-headcard { margin: 12px 16px 0; }
+  .aa-automation-page .pc-automation-view__top { padding: 12px 16px 0; }
 }
 
 /* The kit's Off · Ask · Auto segments reach 44 px on touch (their height already does). */

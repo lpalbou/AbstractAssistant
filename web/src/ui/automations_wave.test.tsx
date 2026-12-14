@@ -105,16 +105,21 @@ describe("an automation's page: the kit's header card, then the shared chat of i
     const automations = { api: { listTriggerSources: async () => ({ items: [] }), previewSchedule: noop }, replace: () => undefined, catalog: async () => [], approveTrusted: async () => false,
       trustScope: "me", models } as unknown as Automations;
     return renderToStaticMarkup(<AutomationPage client={{ fetchGateway: noop } as never} host={host as never} voicePrefs={{}} automations={automations} summary={s}
-      onEdit={() => undefined} onOpenConversation={() => undefined} />);
+      onEdit={() => undefined} onOpenConversation={() => undefined} showErrors={false} onShowErrorsChange={() => undefined}
+      onSendLost={() => undefined} lostSends={[]} onDismissLostSend={() => undefined} onSendWent={() => undefined}
+      initialUnsent={[]} onUnsentChange={() => undefined} />);
   };
 
-  it("the header card first, the thread second, nothing between", () => {
+  it("panel-chat's AutomationView: the header card on top, the thread second, nothing between", () => {
     const html = page(summary("a", "active", "active"));
     const root = /<div class="aa-automation-page"[^>]*>(.*)<\/div>$/s.exec(html)?.[1] ?? "";
-    expect(root.startsWith("<section")).toBe(true);
-    expect(/^<section[^>]*class="[^"]*af-auto-headcard/.test(root)).toBe(true);
-    const afterCard = root.slice(root.indexOf("</section>") + "</section>".length);
-    expect(afterCard).toMatch(/^<(div|section)[^>]*class="[^"]*aa-automation-chat/);
+    expect(root).toMatch(/^<div class="pc-automation-view"[^>]*data-header="full"/);
+    const top = root.indexOf("pc-automation-view__top"), card = root.indexOf("af-auto-headcard"), chat = root.indexOf("aa-automation-chat");
+    expect(top).toBeGreaterThan(0);
+    expect(card).toBeGreaterThan(top);
+    expect(chat).toBeGreaterThan(card);
+    // The view's top holds only the header card (no notes when nothing needs the person).
+    expect(root.slice(top, chat)).not.toContain("aa-chat__notes");
   });
 
   it("paused: the gateway's reason, in the kit's header", () => {

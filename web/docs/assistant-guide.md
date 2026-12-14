@@ -141,7 +141,14 @@ scroll above it. Attachment availability depends on Gateway.
 
 Details in the main conversation reveals optional usage, timing and delivery
 diagnostics. A structured-output model call may return its text all at once;
-this does not mean the reply failed. Errors and pending approvals remain visible.
+this does not mean the reply failed. Pending approvals remain visible. An error
+shows while it is the latest thing in the conversation; earlier errors (and an
+automation's earlier failed runs) fold into one line at the top, such as
+"2 errors hidden · Show", which shows them again. This browser remembers that
+choice for your account. A message that could not be sent stays in the
+conversation marked "Not sent" with the reason, and Retry sends it again (Edit
+puts it back in the message box, Delete removes it). While you scroll a
+conversation, two round buttons at the bottom right go to its beginning or end.
 Copy and export controls use the conversation loaded in the page.
 
 ## Settings, privacy and limitations

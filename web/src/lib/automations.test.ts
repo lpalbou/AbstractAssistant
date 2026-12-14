@@ -4,6 +4,8 @@ import type { AutomationSummary, OccurrenceRow, RunToolPlan } from "@abstractfra
 import {
   AUTOMATION_INTERFACE,
   RUNS_SHOWN,
+  approvalSummary,
+  approveLabel,
   automationListGroups,
   everyLabel,
   newAutomationBody,
@@ -118,5 +120,19 @@ describe("its runs, read in pages", () => {
     expect(rows.map((r) => [r.index, r.status])).toEqual([[3, "waiting"], [2, "completed"], [1, "completed"]]);
     expect(waitingRun(rows)?.run_id).toBe("r3");
     expect(RUNS_SHOWN).toBe(10);
+  });
+});
+
+describe("a run's tool request in one row (the approval card on a short pane)", () => {
+  it("says how many calls first (never cut), then the first call; the tooltip lists every call", () => {
+    expect(approvalSummary(["Fetch the page example.org"])).toEqual({ count: "", first: "Fetch the page example.org", all: "Fetch the page example.org" });
+    const three = approvalSummary(["Fetch the page example.org/a/very/long/path", "Write report.md", "Search the web"]);
+    expect(three.count).toBe("3 calls");
+    expect(three.first).toBe("Fetch the page example.org/a/very/long/path");
+    expect(three.all.split("\n")).toHaveLength(3);
+  });
+  it("Approve says what it grants", () => {
+    expect(approveLabel(1)).toBe("Approve");
+    expect(approveLabel(3)).toBe("Approve 3 calls");
   });
 });

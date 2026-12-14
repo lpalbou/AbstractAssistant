@@ -8487,8 +8487,13 @@ main conversation. The [browser guide](docs/assistant-guide.md) is bundled as
 
 Technical streaming notices belong in **Details**, together with optional usage
 and timing, rather than in the conversation. A structured-output model call may
-deliver its answer all at once; this does not indicate a failed reply. Warnings,
-errors and unanswered approval requests remain visible.
+deliver its answer all at once; this does not indicate a failed reply. Warnings
+and unanswered approval requests remain visible; earlier errors (and an automation's
+earlier failed runs) fold into one line at the top of the conversation that shows them
+again, a choice this browser remembers per account. A message that could not be sent
+stays in the conversation as "Not sent", with Retry, Edit and Delete. Every conversation
+has two round buttons at the bottom right, shown while you scroll, to go to its
+beginning or end.
 
 It is composed from the AbstractFramework UI kit (AbstractUIC `ui-kit` + `panel-chat`, ADR 0001
 there): the app shell and its top-right cluster (docs assistant, appearance, about, who is signed
@@ -8502,6 +8507,10 @@ its titles, the workflow choice and the run input (desktop parity ports).
 
 Published on npm as [`@abstractframework/assistant`](https://www.npmjs.com/package/@abstractframework/assistant)
 (release history: [CHANGELOG.md](CHANGELOG.md); design: [ADR 0007](../docs/adr/0007_web_assistant.md)).
+Version 0.4.0 hides earlier errors behind one line with **Show**, shows two round buttons while you
+scroll (beginning, end), keeps a message that could not be sent as **Not sent** with **Retry**, and
+lets an automation's runs keep most of the page, on ui-kit 0.9.34 and panel-chat 0.9.19
+([changelog](CHANGELOG.md#040---2026-12-14)).
 Version 0.3.0 makes an automation read like a chat (one header with its parameters and controls, then
 its runs as messages and answers), with the shared edit form and a header that stays on one row on a
 phone, on ui-kit 0.9.31 and panel-chat 0.9.16 ([changelog](CHANGELOG.md#030---2026-11-29)).
@@ -8818,7 +8827,14 @@ scroll above it. Attachment availability depends on Gateway.
 
 Details in the main conversation reveals optional usage, timing and delivery
 diagnostics. A structured-output model call may return its text all at once;
-this does not mean the reply failed. Errors and pending approvals remain visible.
+this does not mean the reply failed. Pending approvals remain visible. An error
+shows while it is the latest thing in the conversation; earlier errors (and an
+automation's earlier failed runs) fold into one line at the top, such as
+"2 errors hidden · Show", which shows them again. This browser remembers that
+choice for your account. A message that could not be sent stays in the
+conversation marked "Not sent" with the reason, and Retry sends it again (Edit
+puts it back in the message box, Delete removes it). While you scroll a
+conversation, two round buttons at the bottom right go to its beginning or end.
 Copy and export controls use the conversation loaded in the page.
 
 ## Settings, privacy and limitations
@@ -8841,6 +8857,54 @@ in this file. It is versioned and released independently of the Python package, 
 in the repository [CHANGELOG](../CHANGELOG.md). Release tags for this package are `web-vX.Y.Z`.
 
 ## [Unreleased]
+
+## [0.4.0] - 2026-12-14
+
+Built on `@abstractframework/ui-kit` 0.9.34 and `@abstractframework/panel-chat` 0.9.19 from npm; the
+`src/vendor` snapshots (`abstractchat`, `abstractdocs`, `abstractsessions`) are re-synced from the
+same AbstractUIC release (0.10.29); `abstractvoice` and `abstractavatar` were re-synced and did not change.
+
+### Changed
+
+- **Earlier errors are hidden, with one line to show them.** In the conversation and on an
+  automation's page, an error that is no longer the latest thing (a failed turn, an automation's
+  earlier failed runs) folds into one line at the top, "2 errors hidden · Show" ("3 failed runs
+  hidden, 1 new"); Show brings them back. The choice is one for the whole app, remembered per account
+  in this browser (hidden until you choose).
+- **A message that could not be sent stays in its conversation.** It shows as your message, "Not
+  sent" with the reason, and **Retry** sends the same words once; **Edit** puts them back in the
+  message box, **Delete** removes it. The message box is emptied when it fails. It is still there
+  when you come back from another conversation or automation, until you sign out. Leaving a new
+  conversation where nothing was sent turns its message into a note with **Open it** (below).
+- **Jump to the beginning or the end** of every conversation (the main one, an automation's runs,
+  the Docs drawer): two round buttons at the bottom right while you scroll, at a fixed place that
+  covers no text; on a phone, side by side at the bottom edge.
+- **An automation's runs keep most of the height.** Its page is panel-chat's `AutomationView`: the
+  header card above, the runs below keeping at least 55% of the page; when the full card would leave
+  them less (a laptop at 650 px, a phone on its side) the header is one row with **Controls**, which
+  opens the card over the runs. On a short page the message box is one row, the send button beside the
+  text. What needs you (a run's tool request, a run waiting for you, a message not sent) stays in view
+  under the thread; on a short page a tool request is one row: how many calls first ("3 calls"),
+  the first call on up to two lines (every call in its tooltip), **Approve 3 calls**, **Deny** and
+  **Details** (the whole request and **Approve all**). "Allowed for its runs" is with the
+  header. On a phone on its side the app's own spacing is tighter, and on touch the message box is a
+  44 px target.
+- **Dictation that sends at once goes through the chat.** If it cannot be sent, it is the chat's own
+  "Not sent" message with Retry, Edit and Delete (the separate "Not sent: …" note is gone); if the
+  Assistant is busy, the words wait in the message box.
+- **Retry sends the same request.** Retry on "Talk about its latest run" asks the run the words were
+  written for, with the first attempt's request id, until you delete the message or it goes. A
+  successful send empties the message box only if it still holds those words, so a Retry never
+  erases what you typed since.
+- **A message is not lost when you leave.** Leaving a conversation while a message is being sent no
+  longer drops it: it is still sent. If it is refused after you left (and its conversation does not
+  keep it as "Not sent"), the page you are on says so, once per message: where it was going, why, your words, **Open it** (a conversation opens with them
+  in the message box) and **Dismiss**; it goes once the same words are sent there.
+
+### Fixed
+
+- A long message no longer makes the conversation scroll sideways next to the jump buttons' gutter.
+- The conversation's toolbar buttons reach 44 px on every touch screen, not only below 768 px.
 
 ## [0.3.0] - 2026-11-29
 
