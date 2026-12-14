@@ -193,6 +193,7 @@ from .gateway.live_deltas import (
     LiveReply,
     end_reason_text,
 )
+from .ui.scroll_jump import install_jump_buttons, thread_width
 from .ui.session_switcher import SessionSwitcher
 from .ui.stat_detail import attach_stat_detail, show_stat_detail
 from .core.stat_detail import (
@@ -6266,6 +6267,8 @@ class AssistantPalette(QMainWindow):
         self.history_layout.setAlignment(Qt.AlignTop)
         self.history_layout.setSizeConstraint(QLayout.SetMinAndMaxSize)
         self.history_scroll.setWidget(self.history_host)
+        # "Go to the beginning" / "Go to the latest", shown while the person scrolls.
+        self.history_jump = install_jump_buttons(self.history_scroll, self.history_layout)
         history_wrap = QVBoxLayout(self.history_card)
         history_wrap.setContentsMargins(6, 6, 6, 6)
         history_wrap.setSpacing(4)
@@ -9600,7 +9603,7 @@ class AssistantPalette(QMainWindow):
                 self._controller.session_messages(),
                 busy=self._show_thinking_indicator(),
             )
-            viewport_width = int(self.history_scroll.viewport().width() or self.width())
+            viewport_width = self._history_content_width()
             for visible_index, message in enumerate(visible_messages):
                 if not isinstance(message, dict):
                     continue
@@ -9726,8 +9729,12 @@ class AssistantPalette(QMainWindow):
         col.addStretch(1)
         return holder
 
+    def _history_content_width(self) -> int:
+        """The transcript's width for its messages: the viewport less the jump buttons' gutter."""
+        return thread_width(self.history_scroll.viewport().width() or self.width())
+
     def _resize_visible_history_cards(self) -> None:
-        viewport_width = int(self.history_scroll.viewport().width() or self.width())
+        viewport_width = self._history_content_width()
         for index in range(self.history_layout.count()):
             item = self.history_layout.itemAt(index)
             if item is None:
@@ -11234,7 +11241,7 @@ class AssistantPalette(QMainWindow):
         if cards is None:
             cards = {}
             self._live_cards = cards
-        viewport_width = int(self.history_scroll.viewport().width() or self.width())
+        viewport_width = self._history_content_width()
         changed = False
         for call_id in list(dirty):
             reply = replies.get(call_id)
@@ -13662,6 +13669,16 @@ class AssistantPalette(QMainWindow):
             QPushButton#messageActionButton:checked {
                 background: rgba(83, 198, 145, 0.18);
                 border: 1px solid rgba(83, 198, 145, 0.28);
+            }
+            QToolButton#scrollJumpButton {
+                padding: 0px;
+                border-radius: 14px;
+                border: 1px solid rgba(130, 150, 178, 0.28);
+                background: #1c2430;
+            }
+            QToolButton#scrollJumpButton:hover {
+                background: #243041;
+                border: 1px solid rgba(121, 199, 255, 0.30);
             }
             QLabel#metricChip, QPushButton#metricChip {
                 padding: 0px;

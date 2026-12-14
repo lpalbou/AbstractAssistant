@@ -2743,7 +2743,7 @@ def test_assistant_palette_controller_artifact_cache_filename_uses_runtime_conte
 
 
 @pytest.mark.basic
-def test_assistant_palette_resize_visible_history_cards_uses_viewport_width() -> None:
+def test_assistant_palette_resize_visible_history_cards_uses_viewport_width_less_jump_gutter() -> None:
     class _Viewport:
         def width(self) -> int:
             return 900
@@ -2784,7 +2784,10 @@ def test_assistant_palette_resize_visible_history_cards_uses_viewport_width() ->
 
     AssistantPalette._resize_visible_history_cards(palette)
 
-    assert card.calls == [900]
+    # The jump buttons' gutter at the right is not the messages' room.
+    from abstractassistant.ui.scroll_jump import JUMP_GUTTER
+
+    assert card.calls == [900 - JUMP_GUTTER]
 
 
 @pytest.mark.basic

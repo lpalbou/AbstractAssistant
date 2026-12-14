@@ -126,6 +126,7 @@ _ALIASES = {
     "agent": "bot",
     "reconnect": "refresh-cw",
     "jump-to-latest": "arrow-down-to-line",
+    "jump-to-beginning": "arrow-up-to-line",
     "info": "info",
 }
 
@@ -229,6 +230,7 @@ _ICON_PATHS: dict = {
     ],
     "info": ["M12 12m-10 0a10 10 0 1 0 20 0a10 10 0 1 0-20 0", "M12 16v-4", "M12 8h.01"],
     "arrow-down-to-line": ["M12 17V3", "m6 11 6 6 6-6", "M19 21H5"],
+    "arrow-up-to-line": ["M5 3h14", "m18 13-6-6-6 6", "M12 7v14"],
     "file": [
         "M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z",
         "M14 2v4a2 2 0 0 0 2 2h4",
