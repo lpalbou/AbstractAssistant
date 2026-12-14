@@ -36,6 +36,8 @@ const bundle = {
     ],
   },
 };
+/** Where the automation thread must keep at least half the height under the top bar. */
+const SHARE_SIZES = new Set(["1440x900", "1366x650", "1000x700", "844x390", "390x844"]);
 /** What each automation state's header renders (the kit's AutomationHeaderCard): [action, role, name]. */
 const SWITCH = ["active", "switch", "Active"];
 const TAIL = [["edit", "button", "Edit"], ["details", "button", "Details"], ["archive", "button", "Archive…"]];
@@ -159,10 +161,12 @@ function answer(path, mode) {
 const server = createAssistantServer({ defaultGatewayUrl: "http://127.0.0.1:9" });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const base = `http://127.0.0.1:${server.address().port}/`;
-const browser = await chromium.launch();
+const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined });
 const failures = [];
 try {
-  for (const mode of ["ledger_fold", "replay_view"]) {
+  // CHECK_LAYOUT_ONLY=conversation | automations runs one part; CHECK_LAYOUT_SIZES=1440x900,844x390
+  // only those automation sizes (a slow machine runs the check in parts).
+  for (const mode of process.env.CHECK_LAYOUT_ONLY === "automations" ? [] : ["ledger_fold", "replay_view"]) {
   for (const [w, h] of [[420, 700], [760, 700], [1024, 768], [1280, 900]]) {
     for (const scheme of ["light", "dark"]) {
       seen.history = 0; seen.view = 0; seen.turns = 0;
@@ -232,6 +236,16 @@ try {
         return {
           blocks,
           threadOverflow: thread ? thread.scrollWidth - thread.clientWidth : 0,
+          // What sticks out of the thread (named when it scrolls sideways).
+          threadCulprits: thread && thread.scrollWidth > thread.clientWidth ? [...thread.querySelectorAll("*")].filter((e) => {
+            if (e.getBoundingClientRect().right <= thread.getBoundingClientRect().left + thread.clientWidth + 0.5) return false;
+            // Not one an inner scroller clips (a code block scrolls its own lines).
+            for (let p = e.parentElement; p && p !== thread; p = p.parentElement) if (getComputedStyle(p).overflowX !== "visible") return false;
+            return true;
+          }).slice(0, 4).map((e) => `${e.tagName.toLowerCase()}.${String(e.className).split(" ").join(".")} (${Math.round(e.getBoundingClientRect().width)} px)`)
+            // Else a direct child whose margin box ends past the thread (the kit's gutter margin on a fixed width).
+            .concat([...thread.children].filter((e) => e.getBoundingClientRect().right + parseFloat(getComputedStyle(e).marginRight || "0") > thread.getBoundingClientRect().left + thread.clientWidth + 0.5)
+              .slice(0, 3).map((e) => `${e.tagName.toLowerCase()}.${String(e.className).split(" ")[0]} (width ${getComputedStyle(e).width}, margin-right ${getComputedStyle(e).marginRight})`)) : [],
           sidebarShown: [...document.querySelectorAll(".aa-sidebar")].some(visible),
           scrollWidth: document.documentElement.scrollWidth,
           clientWidth: document.documentElement.clientWidth,
@@ -253,7 +267,7 @@ try {
       if (touch && !m.coarse) failures.push(`${tag}: the touch emulation did not give a coarse pointer`);
       if (m.scrollWidth > m.clientWidth) failures.push(`${tag}: the page scrolls sideways (scrollWidth ${m.scrollWidth} > clientWidth ${m.clientWidth})`);
       for (const b of m.blocks) failures.push(`${tag}: ${b.t} is outside the viewport (${b.left}..${b.right})`);
-      if (m.threadOverflow > 0) failures.push(`${tag}: the conversation scrolls sideways by ${m.threadOverflow} px`);
+      if (m.threadOverflow > 0) failures.push(`${tag}: the conversation scrolls sideways by ${m.threadOverflow} px (${m.threadCulprits.join(" | ")})`);
       // Below 1024 px an open conversation is the whole page: the list is a sheet, closed after picking.
       if (w < 1024 && m.sidebarShown) failures.push(`${tag}: the conversation list is still on screen after opening a conversation`);
       if (w >= 1024 && !m.sidebarShown) failures.push(`${tag}: no conversation list beside the conversation`);
@@ -261,6 +275,18 @@ try {
       for (const b of m.small) failures.push(`${tag}: "${b.t}" is ${b.w}x${b.h}, under 44 px`);
       for (const e of errors) failures.push(`${tag}: page error ${e}`);
       if (shots) await page.screenshot({ path: join(shots, `conversation-${tag}.png`) });
+      // The thread is what scrolls (never the page around it), so its jump buttons appear once the
+      // person scrolls away from the bottom (panel-chat 0.9.17, every width).
+      const thread = page.locator(".aa-chat .pc-chat-thread");
+      const scrolls = await thread.evaluate((e) => e.scrollHeight > e.clientHeight + 1);
+      const outer = await page.evaluate(() => [document.scrollingElement, document.querySelector(".aa-experience")].some((e) => e && e.scrollHeight > e.clientHeight + 1));
+      if (!scrolls && outer) failures.push(`${tag}: the page around the conversation scrolls instead of its thread`);
+      else if (scrolls) {
+        await thread.evaluate((e) => { e.scrollTop = 0; e.dispatchEvent(new Event("scroll")); });
+        await page.waitForTimeout(250);
+        if ((await page.locator(".aa-chat .pc-chat-jump").getAttribute("data-visible")) !== "true") failures.push(`${tag}: the conversation's jump buttons do not appear on scroll`);
+        if (shots) await page.screenshot({ path: join(shots, `conversation-${tag}-scrolled.png`) });
+      }
       // Settings → Voice (a drawer panel): it opens, names the gateway default, and fits.
       await page.getByRole("button", { name: "Assistant settings", exact: true }).click();
       await page.getByRole("heading", { name: "Voice" }).waitFor();
@@ -282,7 +308,10 @@ try {
   // automation's page, Edit (the kit's form), a failed one, a running one, and New, at
   // every width including a 400 px phone, light and dark: nothing scrolls sideways, nothing is off
   // screen, every control reaches 44 px on touch and the app's own everywhere.
-  for (const [w, h] of [[360, 780], [375, 812], [400, 860], [430, 932], [760, 900], [1024, 768], [1440, 900]]) {
+  // 1366 x 650 and 844 x 390: short screens, where a pinned header card and message box can leave
+  // the thread a strip.
+  const sizes = process.env.CHECK_LAYOUT_SIZES ? new Set(process.env.CHECK_LAYOUT_SIZES.split(",")) : null;
+  for (const [w, h] of (process.env.CHECK_LAYOUT_ONLY === "conversation" ? [] : [[360, 780], [375, 812], [390, 844], [400, 860], [430, 932], [760, 900], [1000, 700], [1024, 768], [1440, 900], [1366, 650], [844, 390]]).filter(([w, h]) => !sizes || sizes.has(`${w}x${h}`))) {
     for (const scheme of ["light", "dark"]) {
       const touch = w < 1024;
       const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: scheme, hasTouch: touch, isMobile: touch });
@@ -319,17 +348,34 @@ try {
       await measureView(page, `${tag}-list`, errors);
       if (shots) await page.screenshot({ path: join(shots, `${tag}-list.png`) });
       await page.getByRole("button", { name: /Morning digest/ }).first().click();
-      await page.locator(".aa-automation-page .af-auto-headcard").waitFor();
+      await page.locator(".aa-automation-page .pc-chat-thread").waitFor();
       await page.locator(".aa-automation-page .pc-chat-item").first().waitFor();
-      await page.getByText("The provider could not be reached.").first().waitFor();
+      // The earlier failed run (#2) is hidden behind the kit's one line (panel-chat 0.9.17); Show
+      // reveals it, Hide puts it back (the choice is the app's, per account).
+      const errorsLine = page.locator(".aa-automation-page .pc-chat-errors");
+      await errorsLine.waitFor();
+      if (!/1 failed run hidden/.test((await errorsLine.textContent()) || "")) failures.push(`${tag}: no "1 failed run hidden" line`);
+      if (await page.locator(".aa-automation-page .pc-chat-thread").getByText("The provider could not be reached.").count()) failures.push(`${tag}: an earlier failed run shows by default`);
+      await errorsLine.locator('[data-action="toggle-errors"]').click();
+      await page.locator(".aa-automation-page .pc-chat-thread").getByText("The provider could not be reached.").first().waitFor();
+      if (shots) await page.screenshot({ path: join(shots, `${tag}-page-errors-shown.png`) });
+      await errorsLine.locator('[data-action="toggle-errors"]').click();
       await page.getByRole("group", { name: "A run asks for approval" }).waitFor();
+      // On a short pane the request is one row: Details opens the whole card (Approve all).
+      const approvalDetails = page.locator(".aa-approval__details");
+      if (await approvalDetails.isVisible()) {
+        if (shots) await page.screenshot({ path: join(shots, `${tag}-approval-row.png`) });
+        await approvalDetails.click();
+      }
       await page.getByRole("button", { name: "Approve all" }).waitFor();
+      if (await approvalDetails.isVisible()) await approvalDetails.click();
       await page.waitForTimeout(150);
       // An automation reads like a chat: the kit's header card first, the shared thread second,
       // nothing between; no fabricated "[Trigger…" text; each answer has its speaker.
-      const structure = await page.evaluate(() => [...(document.querySelector(".aa-automation-page")?.children ?? [])].map((e) => e.className));
-      if (structure.length !== 2 || !/\baf-auto-headcard\b/.test(structure[0]) || !/\bpc-workflow-chat\b/.test(structure[1]))
-        failures.push(`${tag}: the automation page is not the header card then the thread (${structure.join(" | ")})`);
+      // panel-chat's AutomationView: its top (the header card, or one row with Controls) then the runs.
+      const structure = await page.evaluate(() => [...(document.querySelector(".aa-automation-page > .pc-automation-view")?.children ?? [])].map((e) => e.className));
+      if (structure.length !== 2 || !/\bpc-automation-view__top\b/.test(structure[0]) || !/\bpc-workflow-chat\b/.test(structure[1]))
+        failures.push(`${tag}: the automation page is not the view's top then the thread (${structure.join(" | ")})`);
       if (await page.evaluate(() => (document.querySelector(".aa-automation-page")?.innerText ?? "").split("\n").some((l) => l.trim().startsWith("[Trigger"))))
         failures.push(`${tag}: a message starts with "[Trigger"`);
       const answers = page.locator(".aa-automation-page .pc-chat-item--assistant");
@@ -338,6 +384,13 @@ try {
       await page.locator(".aa-automation-page .pc-chat-thread").evaluate((e) => { e.scrollTop = 0; e.dispatchEvent(new Event("scroll")); });
       await page.waitForTimeout(250);
       if ((await page.locator(".aa-automation-page .pc-chat-jump").getAttribute("data-visible")) !== "true") failures.push(`${tag}: the jump buttons do not appear on scroll`);
+      // A run's tool request needs the person: it stays in view without opening Controls; the thread
+      // keeps the rest (printed), and nothing around it scrolls.
+      if (!(await page.getByRole("group", { name: "A run asks for approval" }).isVisible())) failures.push(`${tag}: the pending tool request is not in view`);
+      const busyRoom = await threadRoom(page);
+      console.log(`${tag}: automation thread ${Math.round(busyRoom.share * 100)}% of the height under the top bar, with a tool request pending`);
+      if (busyRoom.outer.length) failures.push(`${tag}: something around the automation thread scrolls: ${busyRoom.outer.join(", ")}`);
+      await openHeader(page);
       await measureView(page, `${tag}-page`, errors, HEADER.active);
       if (shots) await page.screenshot({ path: join(shots, `${tag}-page.png`) });
       await page.locator('.af-auto-headcard [data-action="edit"]').click();
@@ -365,6 +418,7 @@ try {
       // has the Active switch off and enabled ("turn it back on").
       await openNav();
       await page.getByRole("button", { name: /Broken digest/ }).first().click();
+      await openHeader(page);
       await page.locator('.af-auto-headcard [data-fact="failed"]').waitFor();
       await page.locator(".aa-automation-page .pc-chat-item").first().waitFor();
       if (await page.locator(".af-auto-headcard").getByText("Ended").count()) failures.push(`${tag}: a failed automation that can be resumed reads "Ended"`);
@@ -380,12 +434,14 @@ try {
       // A paused automation's header (the switch off, Run now there): the same one row.
       await openNav();
       await page.getByRole("button", { name: /Consolidate my notes/ }).first().click();
+      await openHeader(page);
       await page.locator(".af-auto-headcard .af-auto__controls").waitFor();
       await page.waitForTimeout(150);
       await measureView(page, `${tag}-paused`, errors, HEADER.paused);
       if (shots) await page.screenshot({ path: join(shots, `${tag}-paused.png`) });
       await openNav();
       await page.getByRole("button", { name: /Broken digest/ }).first().click();
+      await openHeader(page);
       await page.locator('.af-auto-headcard [data-fact="failed"]').waitFor();
       await page.locator('.af-auto-headcard [data-action="edit"]').click();
       const active = page.locator('.aa-edit__active [data-action="active"]');
@@ -414,25 +470,37 @@ try {
         const thread = document.querySelector(".aa-automation-page .pc-chat-thread");
         const users = [...document.querySelectorAll(".aa-automation-page .pc-chat-item--user")];
         const task = users[users.length - 1];
-        return thread && task ? { top: Math.round(task.getBoundingClientRect().top - thread.getBoundingClientRect().top), scrollTop: Math.round(thread.scrollTop),
+        const line = document.querySelector(".aa-automation-page .pc-chat-errors");
+        return thread && task ? { top: Math.round(task.getBoundingClientRect().top - thread.getBoundingClientRect().top), line: line ? Math.round(line.getBoundingClientRect().bottom - thread.getBoundingClientRect().top) : 0, scrollTop: Math.round(thread.scrollTop),
           max: thread.scrollHeight - thread.clientHeight, live: document.querySelector(".af-auto-live")?.textContent || "" } : null;
       });
       const first = await opened();
       if (!first) failures.push(`${tag}: the running automation's thread or newest Task message is missing`);
       else {
-        if (Math.abs(first.top) > 2) failures.push(`${tag}: the newest run's Task message is not at the top (${first.top} px from it)`);
+        // Under the kit's sticky errors line when there is one (it never covers the opened message).
+        if (first.top < -2 || first.top > first.line + 24) failures.push(`${tag}: the newest run's Task message is not at the top (${first.top} px from it, errors line ${first.line} px)`);
         if (first.scrollTop >= first.max - 20) failures.push(`${tag}: the thread is stuck to the bottom instead of opening on the newest run`);
         if (!/^\d+:\d\d · .+7 steps so far$/.test(first.live)) failures.push(`${tag}: the live line reads "${first.live}"`);
         await page.waitForTimeout(3500);
         const later = await opened();
         if (later && later.scrollTop !== first.scrollTop) failures.push(`${tag}: the 3 s re-read scrolled the thread (${first.scrollTop} -> ${later.scrollTop})`);
       }
+      await openHeader(page);
       await measureView(page, `${tag}-running`, errors, HEADER.running);
       // A stored title longer than 120 characters opens unchanged, and nothing is to save.
       if (shots) await page.screenshot({ path: join(shots, `${tag}-running.png`) });
       await openNav();
       await page.getByRole("button", { name: /^Please read the whole quarterly/ }).first().click();
-      await page.locator(".aa-automation-page .af-auto-headcard").waitFor();
+      // Nothing pending here: panel-chat's AutomationView keeps the runs at least half the height
+      // under the top bar at these sizes (a strip of a thread fails).
+      await page.locator(".aa-automation-page .pc-chat-thread").waitFor();
+      await page.waitForTimeout(300);
+      const room = await threadRoom(page);
+      console.log(`${tag}: automation thread ${Math.round(room.share * 100)}% of the height under the top bar`);
+      if (shots) await page.screenshot({ path: join(shots, `${tag}-plain.png`) });
+      if (SHARE_SIZES.has(`${w}x${h}`) && room.share < 0.5) failures.push(`${tag}: the automation thread keeps ${Math.round(room.share * 100)}% of the height under the top bar`);
+      if (room.outer.length) failures.push(`${tag}: something around the automation thread scrolls: ${room.outer.join(", ")}`);
+      await openHeader(page);
       await page.locator('.af-auto-headcard [data-action="edit"]').click();
       await page.getByLabel("Title").waitFor();
       if ((await page.getByLabel("Title").inputValue()) !== LONG) failures.push(`${tag}: a long stored title does not open unchanged in Edit`);
@@ -465,6 +533,32 @@ try {
 } finally {
   await browser.close();
   server.close();
+}
+
+/** The automation thread's share of the height under the top bar, and any scroller around it. */
+async function threadRoom(page) {
+  return page.locator(".aa-automation-page .pc-chat-thread").evaluate((t) => {
+    const bar = Math.max(0, document.querySelector(".af-shell__top")?.getBoundingClientRect().bottom ?? 0);
+    const r = t.getBoundingClientRect();
+    const outer = [];
+    for (let p = t.parentElement; p && p !== document.documentElement; p = p.parentElement) {
+      const cs = getComputedStyle(p);
+      if (/(auto|scroll)/.test(cs.overflowY) && p.scrollHeight > p.clientHeight + 1) outer.push(String(p.className).slice(0, 50));
+    }
+    return { share: (Math.min(r.bottom, innerHeight) - Math.max(r.top, bar)) / (innerHeight - bar), outer };
+  });
+}
+
+/**
+ * The automation's header card, shown: panel-chat's AutomationView turns it into one row with
+ * Controls when the full card would leave the runs less than most of the height; Controls opens it.
+ */
+async function openHeader(page) {
+  await page.locator(".aa-automation-page .pc-chat-thread").waitFor();
+  await page.waitForTimeout(150);
+  const toggle = page.locator('.aa-automation-page .pc-automation-view[data-header="compact"] [data-action="toggle-header"]');
+  if ((await toggle.count()) && (await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+  await page.locator(".aa-automation-page .af-auto-headcard").waitFor();
 }
 
 /**

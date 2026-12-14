@@ -69,8 +69,9 @@ button:focus-visible, summary:focus-visible, input:focus-visible, select:focus-v
 .aa-chat-details > div { position: absolute; top: 100%; left: 0; width: min(360px, 70vw); max-height: 300px; overflow: auto; background: var(--aa-surface); box-shadow: var(--aa-shadow-float); border: 1px solid var(--aa-border); border-radius: 12px; padding: 8px 16px; z-index: 5; font-size: 13px; }
 .aa-chat .pc-workflow-chat__transcript { flex: 1; min-height: 0; overflow: hidden; }
 .aa-chat .pc-chat-thread { padding: 12px 24px 24px; gap: 20px; }
-.aa-chat .pc-chat-item { max-width: 96%; padding: 16px 18px; border: 1px solid var(--aa-border); border-radius: 20px; background: var(--aa-surface); box-shadow: none; }
-.aa-chat .pc-chat-item--user { max-width: 85%; background: var(--aa-user-bubble); border-color: transparent; border-bottom-right-radius: 7px; }
+/* The kit's room beside the jump buttons' gutter caps every bubble (--pc-item-room). */
+.aa-chat .pc-chat-item { max-width: min(96%, var(--pc-item-room, 100%)); padding: 16px 18px; border: 1px solid var(--aa-border); border-radius: 20px; background: var(--aa-surface); box-shadow: none; }
+.aa-chat .pc-chat-item--user { max-width: min(85%, var(--pc-item-room, 100%)); background: var(--aa-user-bubble); border-color: transparent; border-bottom-right-radius: 7px; }
 .aa-chat .pc-chat-item--assistant { border-bottom-left-radius: 7px; }
 .aa-chat .pc-chat-header { gap: 7px; margin-bottom: 9px; }
 .aa-chat .pc-chat-avatar { display: none; }
@@ -137,7 +138,7 @@ button:focus-visible, summary:focus-visible, input:focus-visible, select:focus-v
   .aa-chat .pc-chat-thread { padding: 10px 16px 18px; gap: 16px; }
   .aa-chat .pc-workflow-chat__composer { padding: 10px 14px max(14px, env(safe-area-inset-bottom)); }
   .aa-chat .pc-workflow-chat__icon-button, .aa-chat .pc-chat-icon-btn { min-height: 44px; min-width: 44px; }
-  .aa-chat .pc-chat-item { padding: 14px; max-width: 98%; }
+  .aa-chat .pc-chat-item { padding: 14px; max-width: min(98%, var(--pc-item-room, 100%)); }
   .aa-chat .pc-chat-header { flex-wrap: wrap; }
   .aa-chat .pc-composer__textarea, .aa-search input { font-size: 16px; }
   .aa-chat-details summary { min-height: 44px; }
@@ -156,6 +157,17 @@ button:focus-visible, summary:focus-visible, input:focus-visible, select:focus-v
   .aa-chat__title { font-size: 17px; }
   .aa-chat .pc-workflow-chat__header--toolbar { flex-wrap: wrap; }
   .aa-chat .pc-workflow-chat__toolbar { margin-left: auto; }
+}
+/* Touch at any width (a phone on its side is wider than 767 px): the conversation's toolbar reaches 44 px. */
+@media (pointer: coarse) { .aa-chat .pc-workflow-chat__icon-button, .aa-chat .pc-chat-icon-btn { min-height: 44px; min-width: 44px; } }
+/* On touch the message box is a 44 px target even when it starts at one line (a short pane). */
+@media (pointer: coarse) { .aa-chat textarea.pc-composer__textarea { min-height: 44px; } }
+/* A phone on its side: less air in the app's own chrome, so the thread keeps most of the height. */
+@media (max-height: 500px) {
+  .aa-shell .af-shell__top { padding-block: 4px; }
+  .aa-chat .pc-workflow-chat__composer { padding-block: 6px; }
+  .aa-chat .pc-chat-thread { padding-bottom: 8px; }
+  .aa-automation-page .pc-automation-view__top { padding-top: 4px; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; } }
 

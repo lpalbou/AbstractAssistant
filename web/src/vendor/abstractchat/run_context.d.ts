@@ -89,9 +89,12 @@ export type RunContextState = {
 /** An earlier message as the shared chat card: who said it, and its run when the host knows its number. */
 export declare function carriedMessage(m: CarriedMessage, i: number, runIndex?: (runId: string) => number | undefined): ChatMessage;
 /** The dialog's body in one state (pure; the checks render each). */
+/** The run's id line in the Context dialog: selectable text, to copy (the old Occurrences fold showed it). */
+export declare const RUN_CONTEXT_ID_LABEL = "Run id";
 export declare function RunContextBody(props: {
     state: RunContextState;
     runIndex?: (runId: string) => number | undefined;
+    runId?: string;
 }): React.ReactElement;
 /** The run whose context is open: the occurrence's own run id, its index and its `user_turn`. */
 export type RunContextTarget = {

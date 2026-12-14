@@ -7,6 +7,7 @@ import { type WorkflowInteraction } from "./workflow_interaction.js";
 import type { StreamRepliesMode } from "./llm_delta.js";
 import { type AvatarConversationOptions } from "./avatar_conversation.js";
 import { type ChatMentionCandidate, type ChatMentionSent } from "./mentions.js";
+import { type ChatUnsentCopy, type ChatUnsentWords } from "./chat_unsent.js";
 /** What the host's steer door answered (`POST commands {type:"inject_guidance"}`
  * answers `{accepted, duplicate, seq}`; ui-kit `SteerSubmitResult` fits). */
 export type ChatSteerResult = {
@@ -41,9 +42,23 @@ export type ChatToolbar = {
     /** Copy the transcript as Markdown. */
     copyTranscript?: boolean;
 };
+/** What a send through the chat came to: `sent`; `failed` (kept as a "Not sent" message, or in the
+ * Avatar view the words in the box); `stopped` by the person (the words in the box); `held` (the chat
+ * could not send now: the words in the box); `partial` (went, some mentions stopped); `moved` (stopped
+ * after the person went to another conversation: no box holds the words, the host keeps them). A send
+ * still pending when the chat unmounts resolves `stopped` or `failed` with no box holding the words:
+ * the host keeps them. */
+export type ChatSendOutcome = "sent" | "failed" | "stopped" | "held" | "partial" | "moved";
+/** A host's own send through the chat (`WorkflowChatProps.sendRef`). */
+export type WorkflowChatSend = (text: string, opts?: {
+    mentions?: ChatMentionSent[];
+}) => Promise<ChatSendOutcome>;
 export type WorkflowChatProps = {
-    /** Optional second presentation; the existing controlled composer and actions stay mounted. */
-    avatarConversation?: AvatarConversationOptions;
+    /** Optional second presentation; the existing controlled composer and actions stay mounted.
+     * Its `sessionKey` defaults to `conversationKey`. */
+    avatarConversation?: Omit<AvatarConversationOptions, "sessionKey"> & {
+        sessionKey?: string;
+    };
     /** Fully controlled transcript. The host owns message persistence and identity. */
     messages: ChatMessage[];
     /**
@@ -57,6 +72,62 @@ export type WorkflowChatProps = {
     earlier?: ChatThreadProps["earlier"];
     /** `false`: no composer (a read-only thread whose host offers no message to send). Default true. */
     composer?: boolean;
+    /** The message box's starting height in lines (it grows as the person types). Default 2. */
+    composerRows?: number;
+    /**
+     * The host's own send through the chat (push-to-talk, dictation that sends at once): the chat
+     * puts its `send(text, {mentions?})` here. It goes through `onSend` (or the steer) like the
+     * composer's Send, so a failure is the same "Not sent" message with Retry / Edit / Delete, kept
+     * with its conversation; a pending send is not a failure; a stopped one, or one the chat cannot
+     * make now ("held": a busy run, another send in flight), puts the words in the box. When the box
+     * held the start of the message (words typed before speaking), it is emptied on failure like a
+     * composer send. A host send asked while another send is in flight waits for it, then goes (or is
+     * held); the same words asked again while they are being sent are that same send. Mentions are
+     * dropped while `mentionsUnavailable`, as for the composer. Resolves with a `ChatSendOutcome`.
+     */
+    sendRef?: React.MutableRefObject<WorkflowChatSend | null>;
+    /** Earlier errors shown or hidden (default hidden): `ChatThreadProps.showErrors`. */
+    showErrors?: ChatThreadProps["showErrors"];
+    onShowErrorsChange?: ChatThreadProps["onShowErrorsChange"];
+    /** The errors toggle's words, e.g. `{ one: "failed run", many: "failed runs" }` (`CHAT_ERROR_WORDS`). */
+    errorWords?: ChatThreadProps["errorWords"];
+    /** Message ids never hidden with the errors (a link's target): `ChatThreadProps.keepVisible`. */
+    keepVisible?: ChatThreadProps["keepVisible"];
+    /** Message ids not seen yet, counted in the errors line when hidden: `ChatThreadProps.unreadIds`. */
+    unreadIds?: ChatThreadProps["unreadIds"];
+    /** The hidden unread messages' marker in the errors line: `ChatThreadProps.renderUnreadMarker`. */
+    renderUnreadMarker?: ChatThreadProps["renderUnreadMarker"];
+    /**
+     * THE identity of the conversation shown (e.g. the session id; an automation's id); without it
+     * `mentionSessionKey`, else `attachmentScope`, is the identity (and those two, with
+     * `avatarConversation.sessionKey`, default to it). A message that could not be sent is shown and
+     * retried only in the conversation it was written in. When the identity changes, the errors are
+     * hidden again (unless the host controls `showErrors`); nothing is remounted (a half-typed answer
+     * in the question panel stays). With none of the three, a new conversation is recognised when
+     * `messages` is replaced by a non-empty list with nothing in common with the previous non-empty
+     * one (by ids; without ids, by the first message): an empty thread getting its first message, or
+     * a reload through an empty list, is the same conversation.
+     */
+    conversationKey?: string;
+    /** The words of a message that could not be sent (`CHAT_UNSENT_WORDS`). */
+    unsentWords?: Partial<ChatUnsentWords>;
+    /**
+     * The messages that could not be sent, as the host last received them from `onUnsentChange`: read
+     * once, when the chat mounts, so a "Not sent" message survives a remount (a host that mounts one
+     * chat per conversation). Each shows only under its own conversation identity.
+     */
+    initialUnsent?: readonly ChatUnsentCopy[];
+    /**
+     * Told, for one conversation identity at a time, its messages that could not be sent whenever they
+     * change: `(list, conversation)`. One is added on a failed send, its reason changes on a failed
+     * Retry, and it leaves the list when a Retry goes (even after the chat unmounted), when the person
+     * deletes it, or when Edit puts it back in the box. A host keeps a list for all identities,
+     * replacing that identity's part (`kept = [...kept.filter((c) => c.conversation !== conversation),
+     * ...list]`), passes it back as `initialUnsent`, and lets go of what it holds for a message that left
+     * it (a request id kept for a Retry). Chats of different identities can share one list. Drop the
+     * list when the person signs out or another account signs in.
+     */
+    onUnsentChange?: (list: ChatUnsentCopy[], conversation: string) => void;
     /** Authenticated app-origin artifact reads, never model-provided URLs. */
     artifactFetch?: AfGatewayFetch;
     attachmentScope?: string;
@@ -68,8 +139,12 @@ export type WorkflowChatProps = {
     draft: string;
     onDraftChange: (draft: string) => void;
     /**
-     * Submit a chat message. Async failures are surfaced locally and keep the
-     * draft. `signal` is aborted when the user presses Stop during this send
+     * Submit a chat message. A rejection is a message that could not be sent: the person's bubble
+     * stays in the thread marked "Not sent" with the error's message as the reason, and Retry (this
+     * same callback again, same words and mentions, once per press), Edit (the words back in the
+     * message box) and Delete; the message box is emptied when it still holds those words. A send that
+     * is still waiting is not a failure (keep the promise pending); a rejection with an `AbortError`
+     * (a send the person cancelled) is not one either and keeps the draft. `signal` is aborted when the user presses Stop during this send
      * (or the chat unmounts): a request/response host ties its fetch to it.
      * `mentions`: the names picked with `@` (`mentionCandidates`) that are in
      * `draft` (each chip written there as "@Name"), in text order: `index` = the

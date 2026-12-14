@@ -5,6 +5,7 @@
  * this module holds only what the watch decides on its own side, written once for the web pages.
  */
 import { automationGroups, intervalLabel, occurrenceViews, type AutomationGroups, type AutomationSummary, type OccurrenceRow, type RunToolPlan } from "@abstractframework/ui-kit";
+import { ChatSendAttempts } from "@abstractframework/panel-chat";
 
 /** A JSON object as the gateway sends and reads it. */
 export type JsonObject = Record<string, unknown>;
@@ -155,4 +156,28 @@ export function withKeptLive(prev: AutomationSummary, next: AutomationSummary): 
 export function waitingRun(rows: OccurrenceRow[]): OccurrenceRow | null {
   const waiting = occurrenceViews(rows).filter((v) => v.tone === "waiting");
   return waiting.length ? waiting[waiting.length - 1].row : null;
+}
+
+/**
+ * "Talk about its latest run": which talk attempts to keep when the automation's unsent list changes
+ * (panel-chat `onUnsentChange`): those whose message is still there (a Retry may come). A talk that
+ * went, or that the person deleted or put back in the box, is let go (`ChatSendAttempts.retain`).
+ */
+export function keptTalk(automationId: string, list: readonly { text: string }[], inFlight: ReadonlySet<string> = new Set()): (key: string) => boolean {
+  const keep = new Set(list.map((c) => ChatSendAttempts.keyOf(automationId, c.text)));
+  // A talk still being sent is kept too (deleting another message must not forget its request id).
+  return (key) => keep.has(key) || inFlight.has(key);
+}
+
+/**
+ * A run's tool request in one row (the approval card on a short pane): how many calls it asks for
+ * (shown first, never cut), the first call, and every call for the tooltip.
+ */
+export function approvalSummary(sentences: readonly string[]): { count: string; first: string; all: string } {
+  return { count: sentences.length > 1 ? `${sentences.length} calls` : "", first: sentences[0] ?? "", all: sentences.join("\n") };
+}
+
+/** Approve says what it grants: every call of the request ("Approve 3 calls"). */
+export function approveLabel(calls: number): string {
+  return calls > 1 ? `Approve ${calls} calls` : "Approve";
 }
