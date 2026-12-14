@@ -67,17 +67,17 @@ struct ConversationScrollView<Content: View>: View {
                 position.scrollTo(edge: extent.height <= extent.viewport ? .top : .bottom)
             }
         }
-        // The person's scroll shows "Go to the beginning" / "Go to the latest" for a moment; this view's
-        // own following never does. Both jumps are immediate, like following: an animated jump would
-        // pass within the following distance and be pulled back to the bottom.
-        .scrollJumpButtons(beginning: readFromBeginning, latest: resumeFollowing)
+        .overlay(alignment: .bottomTrailing) {
+            if !following, extent.distance >= 72, extent.height > extent.viewport {
+                Button { resumeFollowing() } label: {
+                    Label("Latest messages", systemImage: "arrow.down")
+                        .font(.caption.weight(.semibold)).padding(.horizontal, 14).padding(.vertical, 10)
+                        .foregroundStyle(PhoneTheme.ground).background(PhoneTheme.mint, in: Capsule())
+                }.buttonStyle(.plain).padding(12).accessibilityIdentifier("chat.latest")
+            }
+        }
     }
     private func resumeFollowing() { userScrolling = false; userDragging = false; following = true; scrollRequest += 1 }
-    private func readFromBeginning() {
-        userScrolling = false; userDragging = false; following = false
-        var transaction = Transaction(); transaction.disablesAnimations = true
-        withTransaction(transaction) { position.scrollTo(edge: .top) }
-    }
     private func requestIfFollowing() { if following { scrollRequest += 1 } }
 }
 

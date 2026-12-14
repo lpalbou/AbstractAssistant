@@ -245,7 +245,6 @@ struct AutomationDetailScreen: View {
                 } else if !loading && error == nil { Text("No runs yet. Run this automation now or wait for its next scheduled time.").font(.subheadline).foregroundStyle(PhoneTheme.secondary) }
             }.frame(maxWidth: .infinity, alignment: .leading).padding(24)
         }
-        .scrollJumpButtons()
         // An opaque bar: what scrolls up goes under it, never visible behind the back button.
         .toolbarBackground(PhoneTheme.ground, for: .navigationBar)
         .toolbarBackgroundVisibility(.visible, for: .navigationBar)

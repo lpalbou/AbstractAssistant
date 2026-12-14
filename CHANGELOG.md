@@ -14,8 +14,7 @@ changed for users and contributors; design history lives in `docs/adr/` and `doc
   the bottom right, **Go to the beginning** above **Go to the latest**. They hide about 1.4 s after you
   stop, stay while the pointer is on them, and each is hidden when you are already at its end. The
   conversation following a reply never shows them. Messages keep a narrow margin at the right for
-  them in both, so the buttons never cover a message or its actions. The iPhone app gets the same buttons
-  (see its [release history](phone/iphone/CHANGELOG.md)).
+  them in both, so the buttons never cover a message or its actions.
 
 ## [0.20.0] - 2026-11-29
 

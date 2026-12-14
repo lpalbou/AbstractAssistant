@@ -162,8 +162,7 @@ jobs:
               testCategoryBulkControlsRespectHiddenAndDisabledTools \
               testGroupedHistoryArchivesAndRestoresUsingExistingActions \
               testAutomationHeaderSitsBelowTheNavigationBar \
-              testAutomationRunsShowPlainAnswersAndReadAloud \
-              testJumpButtonsShowBrieflyOnScrollAndHideAtTheirEnd; do
+              testAutomationRunsShowPlainAnswersAndReadAloud; do
               selectors+=("-only-testing:AbstractAssistantPhoneUITests/PhoneUITests/$test")
             done
           fi
