@@ -587,13 +587,15 @@ final class PhoneUITests: XCTestCase {
         }
     }
 
-    @MainActor func testLatestMessagesHidesWhenManuallyReturningToBottom() throws {
+    /// The jump buttons (operator 2026-11-28): shown by the person's scroll and a moment after,
+    /// never by following the reply, each hidden at its end.
+    @MainActor func testJumpButtonsShowBrieflyOnScrollAndHideAtTheirEnd() throws {
         let app = XCUIApplication(); app.launchArguments = ["--demo", "--ui-test", "--history-fixture", "--screen", "history"]; app.launch()
         let copy = app.buttons["chat.latest-copy"]
         XCTAssertTrue(copy.waitForExistence(timeout: 15))
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: copy)], timeout: 5), .completed)
-        let latest = app.buttons["chat.latest"], transcript = app.scrollViews["chat.transcript"]
-        XCTAssertFalse(latest.exists)
+        let latest = app.buttons["chat.latest"], beginning = app.buttons["chat.beginning"], transcript = app.scrollViews["chat.transcript"]
+        XCTAssertFalse(latest.exists); XCTAssertFalse(beginning.exists)
         // Add enough content to move beyond the near-bottom tolerance. A short restored
         // conversation can remain within that tolerance even at its oldest message.
         app.buttons["composer.keyboard"].tap()
@@ -601,14 +603,45 @@ final class PhoneUITests: XCTestCase {
         app.buttons["Send message"].tap()
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == 'Tap to speak'"), object: app.buttons["voice.orb"])
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 30), .completed)
+        // Following the reply scrolled the transcript: not the person, no buttons.
+        XCTAssertFalse(latest.exists, jumpGeometry(app)); XCTAssertFalse(beginning.exists, jumpGeometry(app))
+        // Timing: the buttons hide 1.4 s after a scroll ends, and one query takes 0.1-1 s on a CI
+        // simulator. So every check about them comes straight after the swipe that showed them, and
+        // every tap straight after a swipe, with nothing in between. Each message carries the live
+        // scroll numbers (`scroll.jump.geometry`), evaluated only when the check fails.
         transcript.swipeDown()
-        XCTAssertTrue(latest.waitForExistence(timeout: 5))
-        capture(app, "Latest — offered while reading earlier messages")
-        // Return by dragging, without activating the jump button.
-        for _ in 0..<4 { transcript.swipeUp(); if !latest.exists { break } }
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: latest)], timeout: 5), .completed)
+        XCTAssertTrue(latest.exists, jumpGeometry(app))
+        XCTAssertEqual(latest.label, "Go to the latest")
+        // Only for a moment after scrolling.
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: latest)], timeout: 5), .completed, jumpGeometry(app))
+        // Return by dragging, without the button: at the bottom only "beginning" is offered.
+        var atBottom = false
+        for _ in 0..<6 {
+            transcript.swipeUp()
+            if beginning.exists && !latest.exists { atBottom = true; break }
+        }
+        XCTAssertTrue(atBottom, "at the bottom, only the beginning: " + jumpGeometry(app))
         XCTAssertTrue(copy.isHittable)
-        capture(app, "Latest — hidden at the bottom after manual scrolling")
+        // A drag past the end (it stays at the bottom) shows the buttons again; the tap follows it.
+        transcript.swipeUp()
+        beginning.tap()
+        let first = app.staticTexts["Earlier question 1"]
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: first)], timeout: 5), .completed, jumpGeometry(app))
+        capture(app, "Jump buttons — the beginning")
+        // At the top, a scroll offers only "latest": checked while shown, then the tap.
+        transcript.swipeDown()
+        XCTAssertFalse(beginning.exists, "at the top, no beginning: " + jumpGeometry(app))
+        latest.tap()
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: copy)], timeout: 5), .completed, jumpGeometry(app))
+        XCTAssertFalse(latest.exists, jumpGeometry(app))
+        capture(app, "Jump buttons — latest returns to the reply")
+    }
+
+    /// The jump buttons' live scroll numbers (`--ui-test` only), for failure messages.
+    @MainActor private func jumpGeometry(_ app: XCUIApplication) -> String {
+        let probe = app.descendants(matching: .any)["scroll.jump.geometry"]
+        guard probe.exists else { return "(no scroll.jump.geometry element)" }
+        return "scroll geometry: " + ((probe.value as? String) ?? "(no value)")
     }
 
     @MainActor func testReadingEarlierMessagesIsPreservedUntilLatestOrNewSubmission() throws {
@@ -627,19 +660,23 @@ final class PhoneUITests: XCTestCase {
         for _ in 0..<5 { if earlier.isHittable { break }; transcript.swipeDown() }
         XCTAssertTrue(earlier.isHittable)
         let latest = app.buttons["chat.latest"]
-        XCTAssertTrue(latest.waitForExistence(timeout: 5))
+        revealJumpButtons(transcript)
+        XCTAssertTrue(latest.exists, jumpGeometry(app))
         capture(app, "Streaming — reading earlier messages")
         let before = earlier.frame.minY
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == 'Tap to speak'"), object: app.buttons["voice.orb"])
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 25), .completed)
         XCTAssertTrue(earlier.isHittable); XCTAssertEqual(earlier.frame.minY, before, accuracy: 8)
+        // The jump buttons hid a moment after scrolling: a short drag brings them back, and the tap
+        // follows it at once (they hide 1.4 s after the drag).
+        revealJumpButtons(transcript)
         latest.tap()
         let latestCopy = app.buttons["chat.latest-copy"]
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: latestCopy)], timeout: 5), .completed)
         XCTAssertFalse(latest.exists)
         capture(app, "Latest — answer visible without a pan")
         transcript.swipeDown()
-        XCTAssertTrue(latest.waitForExistence(timeout: 5))
+        XCTAssertTrue(latest.exists, jumpGeometry(app))
         keyboard.tap(); input.typeText("A keyboard question with earlier history"); app.buttons["Send message"].tap()
         XCTAssertFalse(latest.waitForExistence(timeout: 2))
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: question)], timeout: 4), .completed)
@@ -1432,6 +1469,12 @@ final class PhoneUITests: XCTestCase {
         XCTAssertTrue(create.waitForExistence(timeout: 5)); create.tap()
         XCTAssertTrue(app.buttons["composer.keyboard"].waitForExistence(timeout: 5))
     }
+    /// A short drag toward the latest messages, which shows the jump buttons for a moment.
+    @MainActor private func revealJumpButtons(_ transcript: XCUIElement) {
+        let start = transcript.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -30)))
+    }
+
     @MainActor private func openSettings(_ app: XCUIApplication) {
         XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 10)); app.buttons["Settings"].tap()
     }

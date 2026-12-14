@@ -74,7 +74,7 @@ struct AutomationRunSheet: View {
                         }
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(24)
-            }.background(PhoneTheme.ground).navigationTitle("Automation run").navigationBarTitleDisplayMode(.inline)
+            }.scrollJumpButtons().background(PhoneTheme.ground).navigationTitle("Automation run").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
                 .task(id: store.contextID) { await load() }
                 .onChange(of: scenePhase) { _, phase in voice.scene(visible: phase != .background) }

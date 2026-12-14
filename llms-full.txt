@@ -5178,8 +5178,10 @@ either works without the other's app.
   returns when the gateway confirms the run has ended. Completed activity moves into cycle
   and tool-count buttons beside the answer’s speaker.
   New submissions reveal the latest messages. While following a reply, the conversation
-  stays with incoming text, media and keyboard changes. Scroll up to read earlier messages;
-  **Latest messages** returns to the reply and resumes following. Cycles opens a connected progression
+  stays with incoming text, media and keyboard changes. Scroll up to read earlier messages:
+  while you scroll, and for a moment after, two round buttons side by side at the bottom right,
+  in a band above the composer, go to the beginning or to the latest (which resumes following);
+  each is hidden at its end. Cycles opens a connected progression
   per agent, with expandable model details and approval context. Tools opens the individual
   calls with recorded input, output and timing, plus search.
   Positive-only file, email and web actions open compact source collections; file views
@@ -5557,6 +5559,15 @@ The iPhone app and its Apple Watch companion share one version and build number 
 listed in the repository’s [Changelog](../../CHANGELOG.md).
 
 ## [Unreleased]
+
+### Changed
+
+- **Two round buttons to go to the beginning or the latest, while you scroll.** In a conversation,
+  an automation and an automation run, scrolling shows two small round buttons side by side at the
+  bottom right, **Go to the beginning** and **Go to the latest**, in a narrow band just above the
+  composer, so they never sit over a message's words or controls. They hide about 1.4 s after you
+  stop, each is hidden when you are already at its end, and following a reply never shows them.
+  They replace the **Latest messages** pill (Go to the latest still resumes following the reply).
 
 ### Fixed
 
@@ -6024,7 +6035,11 @@ nonanimated corrections rather than restarting an animation for every partial te
 New user-turn identity and conversation changes resume following, including identical prompts.
 User tracking/drag/deceleration suppresses corrections; actual drags update proximity, and idle
 reconciliation uses the scroll phase’s current geometry. Reading earlier messages retains its
-viewport until Latest messages or a new submission. Stable latest-question/answer action IDs
+viewport until Go to the latest or a new submission. The jump buttons ("Go to the beginning" /
+"Go to the latest", `ScrollJumpButtons.swift`) are one modifier shared with the automation detail
+and run sheet: shown by the person's drag and deceleration only, hidden 1.4 s later and at their end,
+side by side in a bottom band the scroll view keeps free after its content (the kit's narrow-thread
+layout), so they never cover a message. Stable latest-question/answer action IDs
 allow native tests to assert hittability without forcing a scroll. Speech preparation remains
 independent: a completed visible answer may await TTS without implying agent execution.
 

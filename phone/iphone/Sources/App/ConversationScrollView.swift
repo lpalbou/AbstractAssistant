@@ -28,8 +28,7 @@ struct ConversationScrollView<Content: View>: View {
         .defaultScrollAnchor(.top, for: .alignment)
         .onScrollPhaseChange { _, phase, context in
             if phase == .idle, userDragging {
-                let geometry = context.geometry
-                following = geometry.contentSize.height - geometry.visibleRect.maxY < 72
+                following = ScrollJump.distanceToBottom(context.geometry) < 72
             }
             userScrolling = phase == .tracking || phase == .interacting || phase == .decelerating
             userDragging = phase == .interacting || phase == .decelerating
@@ -39,7 +38,7 @@ struct ConversationScrollView<Content: View>: View {
             TranscriptExtent(height: geometry.contentSize.height.rounded(),
                 viewport: geometry.containerSize.height.rounded(),
                 bottomInset: geometry.contentInsets.bottom.rounded(),
-                distance: max(0, geometry.contentSize.height - geometry.visibleRect.maxY))
+                distance: ScrollJump.distanceToBottom(geometry))
         } action: { old, new in
             extent = new
             // Programmatic scrolling and layout changes must never opt out of following.
@@ -67,17 +66,17 @@ struct ConversationScrollView<Content: View>: View {
                 position.scrollTo(edge: extent.height <= extent.viewport ? .top : .bottom)
             }
         }
-        .overlay(alignment: .bottomTrailing) {
-            if !following, extent.distance >= 72, extent.height > extent.viewport {
-                Button { resumeFollowing() } label: {
-                    Label("Latest messages", systemImage: "arrow.down")
-                        .font(.caption.weight(.semibold)).padding(.horizontal, 14).padding(.vertical, 10)
-                        .foregroundStyle(PhoneTheme.ground).background(PhoneTheme.mint, in: Capsule())
-                }.buttonStyle(.plain).padding(12).accessibilityIdentifier("chat.latest")
-            }
-        }
+        // The person's scroll shows "Go to the beginning" / "Go to the latest" for a moment; this view's
+        // own following never does. Both jumps are immediate, like following: an animated jump would
+        // pass within the following distance and be pulled back to the bottom.
+        .scrollJumpButtons(beginning: readFromBeginning, latest: resumeFollowing)
     }
     private func resumeFollowing() { userScrolling = false; userDragging = false; following = true; scrollRequest += 1 }
+    private func readFromBeginning() {
+        userScrolling = false; userDragging = false; following = false
+        var transaction = Transaction(); transaction.disablesAnimations = true
+        withTransaction(transaction) { position.scrollTo(edge: .top) }
+    }
     private func requestIfFollowing() { if following { scrollRequest += 1 } }
 }
 
