@@ -115,6 +115,7 @@ from ..gateway.client import WAIT_KINDS
 from ..icons import symbol_icon
 from ..theme import THEME
 from .automation_workspaces import RunWorkspaces, automation_workspace, payload as workspace_payload, with_workspace, workspaces_line
+from .scroll_jump import install_jump_buttons, thread_width
 from .switch import AfSwitch
 from .styles import alpha, dialog_stylesheet, refresh_style
 
@@ -1892,6 +1893,8 @@ class AutomationView(QFrame):
         self.list_layout.setAlignment(Qt.AlignTop)
         self.scroll.setWidget(self.list_host)
         self.scroll.viewport().installEventFilter(self)
+        # The chat's jump buttons and gutter ("Go to the beginning" / "Go to the latest").
+        self.jump = install_jump_buttons(self.scroll, self.list_layout)
         root.addWidget(self.scroll, 1)
 
         # Above the composer: which run the next message continues from, when
@@ -2338,9 +2341,9 @@ class AutomationView(QFrame):
         QTimer.singleShot(150, _restore)
 
     def list_width(self) -> int:
-        """The width the turns are laid out in: the list's viewport, as the
-        chat sizes its bubbles from the transcript's viewport."""
-        return int(self.scroll.viewport().width() or self.width())
+        """The width the turns are laid out in: the list's viewport less the
+        jump buttons' gutter, as the chat sizes its bubbles."""
+        return thread_width(self.scroll.viewport().width() or self.width())
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802 (Qt API)
         # The bubbles follow the list's own width (the viewport is sized after

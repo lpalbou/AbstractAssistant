@@ -1864,8 +1864,9 @@ def test_an_occurrence_is_a_chat_exchange_with_the_chats_edges(palette, stub) ->
     assert waiting.note.property("tone") == "waiting" and waiting.wait_inputs
     notified = next(p for p in view.pairs if p.index == 2)
     assert notified.badge.text() == "Notified" and notified.answer.property("tone") == "notified"
-    # The widths are the chat's rule for the list's viewport width.
-    vw = view.scroll.viewport().width()
+    # The widths are the chat's rule for the list's width (its viewport less
+    # the jump buttons' gutter, as the chat's).
+    vw = view.list_width()
     for pair in view.pairs:
         assert pair.trigger_text._bubble.width() == app_module._message_bubble_width(vw, role="user")
         assert pair.answer.width() == app_module._message_bubble_width(vw, role="assistant")

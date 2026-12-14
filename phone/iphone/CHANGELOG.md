@@ -5,6 +5,15 @@ listed in the repository’s [Changelog](../../CHANGELOG.md).
 
 ## [Unreleased]
 
+### Changed
+
+- **Two round buttons to go to the beginning or the latest, while you scroll.** In a conversation,
+  an automation and an automation run, scrolling shows two small round buttons side by side at the
+  bottom right, **Go to the beginning** and **Go to the latest**, in a narrow band just above the
+  composer, so they never sit over a message's words or controls. They hide about 1.4 s after you
+  stop, each is hidden when you are already at its end, and following a reply never shows them.
+  They replace the **Latest messages** pill (Go to the latest still resumes following the reply).
+
 ### Fixed
 
 - Connectivity errors can suggest that the gateway's Mac is asleep. Offline-device, certificate, configuration and decoding failures keep their own error message.

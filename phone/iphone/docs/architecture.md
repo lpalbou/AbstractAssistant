@@ -188,7 +188,11 @@ nonanimated corrections rather than restarting an animation for every partial te
 New user-turn identity and conversation changes resume following, including identical prompts.
 User tracking/drag/deceleration suppresses corrections; actual drags update proximity, and idle
 reconciliation uses the scroll phase’s current geometry. Reading earlier messages retains its
-viewport until Latest messages or a new submission. Stable latest-question/answer action IDs
+viewport until Go to the latest or a new submission. The jump buttons ("Go to the beginning" /
+"Go to the latest", `ScrollJumpButtons.swift`) are one modifier shared with the automation detail
+and run sheet: shown by the person's drag and deceleration only, hidden 1.4 s later and at their end,
+side by side in a bottom band the scroll view keeps free after its content (the kit's narrow-thread
+layout), so they never cover a message. Stable latest-question/answer action IDs
 allow native tests to assert hittability without forcing a scroll. Speech preparation remains
 independent: a completed visible answer may await TTS without implying agent execution.
 

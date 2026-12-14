@@ -31,8 +31,10 @@ either works without the other's app.
   returns when the gateway confirms the run has ended. Completed activity moves into cycle
   and tool-count buttons beside the answer’s speaker.
   New submissions reveal the latest messages. While following a reply, the conversation
-  stays with incoming text, media and keyboard changes. Scroll up to read earlier messages;
-  **Latest messages** returns to the reply and resumes following. Cycles opens a connected progression
+  stays with incoming text, media and keyboard changes. Scroll up to read earlier messages:
+  while you scroll, and for a moment after, two round buttons side by side at the bottom right,
+  in a band above the composer, go to the beginning or to the latest (which resumes following);
+  each is hidden at its end. Cycles opens a connected progression
   per agent, with expandable model details and approval context. Tools opens the individual
   calls with recorded input, output and timing, plus search.
   Positive-only file, email and web actions open compact source collections; file views
