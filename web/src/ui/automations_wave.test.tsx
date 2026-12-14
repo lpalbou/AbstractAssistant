@@ -106,7 +106,8 @@ describe("an automation's page: the kit's header card, then the shared chat of i
       trustScope: "me", models } as unknown as Automations;
     return renderToStaticMarkup(<AutomationPage client={{ fetchGateway: noop } as never} host={host as never} voicePrefs={{}} automations={automations} summary={s}
       onEdit={() => undefined} onOpenConversation={() => undefined} showErrors={false} onShowErrorsChange={() => undefined}
-      onSendLost={() => undefined} lostSends={[]} onDismissLostSend={() => undefined} onSendWent={() => undefined} />);
+      onSendLost={() => undefined} lostSends={[]} onDismissLostSend={() => undefined} onSendWent={() => undefined}
+      initialUnsent={[]} onUnsentChange={() => undefined} />);
   };
 
   it("panel-chat's AutomationView: the header card on top, the thread second, nothing between", () => {

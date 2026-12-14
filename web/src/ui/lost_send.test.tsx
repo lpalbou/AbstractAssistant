@@ -1,19 +1,31 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { TalkAttempts } from "../lib/automations";
+import { ChatSendAttempts } from "@abstractframework/panel-chat";
+import { keptTalk } from "../lib/automations";
 import { LostSendNote, keepLostSend, lostSendKey, type LostSend } from "./LostSendNote";
 
-describe("Talk about its latest run: a Retry is the first attempt again", () => {
-  it("same words: the run they were written for and the first request id, until they went", () => {
+describe("Talk about its latest run: a Retry is the first attempt, until its message leaves the unsent list", () => {
+  it("the same words keep the run they were written for and the first request id; a talk no longer in the list is let go", () => {
     let n = 0;
-    const talks = new TalkAttempts(() => `req-${++n}`);
-    const first = talks.attempt("auto-1", 5, "What changed?");
-    expect(first).toMatchObject({ index: 5, requestId: "req-1" });
-    expect(talks.attempt("auto-1", 6, " What changed? ")).toMatchObject({ index: 5, requestId: "req-1" });
-    expect(talks.attempt("auto-1", 6, "Something else")).toMatchObject({ index: 6, requestId: "req-2" });
-    talks.done(first.key);
-    expect(talks.attempt("auto-1", 6, "What changed?")).toMatchObject({ index: 6, requestId: "req-3" });
+    const talks = new ChatSendAttempts<number>(() => `req-${++n}`);
+    const first = talks.attempt("auto-1", "What changed?", 5);
+    expect(first).toMatchObject({ requestId: "req-1", data: 5 });
+    expect(talks.attempt("auto-1", " What changed? ", 6)).toMatchObject({ requestId: "req-1", data: 5 });
+    talks.attempt("auto-1", "Something else", 6);
+    // The kit says only "Something else" is still not sent (the first was deleted, or went).
+    talks.retain(keptTalk("auto-1", [{ text: "Something else" }]));
+    expect(talks.attempt("auto-1", "What changed?", 7)).toMatchObject({ data: 7 });
+    expect(talks.attempt("auto-1", "Something else", 7)).toMatchObject({ data: 6 });
+  });
+
+  it("a talk still being sent is kept when another message leaves the list", () => {
+    const talks = new ChatSendAttempts<number>(() => "req");
+    const a = talks.attempt("auto-1", "In flight", 5);
+    talks.retain(keptTalk("auto-1", [], new Set([a.key])));
+    expect(talks.size).toBe(1);
+    talks.retain(keptTalk("auto-1", []));
+    expect(talks.size).toBe(0);
   });
 });
 

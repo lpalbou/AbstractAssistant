@@ -1,4 +1,4 @@
-import {WorkflowChat, useWorkflowSession, conversationSnapshot, useAvatarConversationPreferences, playConversationCue, conversationReply, presentInteraction, chatAuthorOf, mentionResend, type ChatAuthor, type ChatMentionCandidate, type ChatMentionSent, type ChatMentionsUnsent, type ChatMessageMention, type MentionResend, type WorkflowChatSend} from "../vendor/abstractchat/conversation.js";
+import {WorkflowChat, useWorkflowSession, conversationSnapshot, useAvatarConversationPreferences, playConversationCue, conversationReply, presentInteraction, chatAuthorOf, mentionResend, type ChatAuthor, type ChatMentionCandidate, type ChatMentionSent, type ChatMentionsUnsent, type ChatMessageMention, type ChatUnsentCopy, type MentionResend, type WorkflowChatSend} from "../vendor/abstractchat/conversation.js";
 import "../vendor/abstractchat/conversation.css";
 import { SessionReadMarker, sessionContentRevision, sessionReadTarget, sessionOpeningReceipts, type SessionReceipt, type SessionActivity } from "../vendor/abstractsessions/session_cards.js";
 /**
@@ -58,7 +58,7 @@ import { mentionCard } from "./MentionCard";
 import { VoiceStage, Orb } from "./VoiceStage";
 import type { AssistantPreferences } from "./useAssistantPreferences";
 import { LostSendNotes, type LostSend } from "./LostSendNote";
-import { dictationTurn, lostReason } from "./send_paths";
+import { dictationTurn, listHolds, lostReason, unsentLeftBehind } from "./send_paths";
 
 export function mintSessionId(): string {
   // The desktop mints `sess_<uuid hex>` (core/session_index.py); the gateway learns the id
@@ -121,8 +121,11 @@ export function Workspace(props: {
   onTurnEnded: () => void;
   onSignedOut: () => void;
   readScope: string;
-  /** Earlier errors shown (the app's one choice, `useShowErrors`). */
+  /** Earlier errors shown (the app's one choice, kept per account: panel-chat `useStoredShowErrors`). */
   showErrors: boolean;
+  /** Messages not sent, every conversation's (the app's one list): they survive leaving the view. */
+  initialUnsent: readonly ChatUnsentCopy[];
+  onUnsentChange: (list: ChatUnsentCopy[], conversation: string) => void;
   onShowErrorsChange: (show: boolean) => void;
   /** A send that failed after this view was left: the app keeps it (`LostSendNote`). */
   onSendLost: (text: string, reason: string) => void;
@@ -149,16 +152,10 @@ export function Workspace(props: {
   const root = useRef<HTMLDivElement>(null);
   const mounted = useRef(true);
   const startedHere = useRef("");
-  // A new conversation gets its session id on its first upload or send.
-  const newSession = useRef("");
-  const ensureSession = useCallback(() => {
-    if (props.sessionId) return props.sessionId;
-    if (!newSession.current) newSession.current = mintSessionId();
-    return newSession.current;
-  }, [props.sessionId]);
-  useEffect(() => {
-    if (!props.sessionId && !props.runId) newSession.current = "";
-  }, [props.sessionId, props.runId]);
+  // A new conversation has its session id from the start (minted here; the gateway learns it with
+  // the first upload or send), so its identity never changes when it starts (as in AbstractCode web).
+  const [draftSession] = useState(() => props.sessionId || mintSessionId());
+  const ensureSession = useCallback(() => props.sessionId || draftSession, [props.sessionId, draftSession]);
 
   const signedOut = useRef(props.onSignedOut);
   signedOut.current = props.onSignedOut;
@@ -317,10 +314,23 @@ export function Workspace(props: {
     names.catch(() => { if (entityNames.current === names) entityNames.current = null; });
     return names.then((list) => matchCandidates(list, query));
   }, [client]);
-  // The conversation's identity for the kit (`conversationKey`: where a first pick's notice counts
-  // and where a message that could not be sent stays): fixed for this view, so a new chat's first
-  // send (which mints its session id) is the same conversation.
-  const [conversationKey] = useState(() => props.sessionId || `new:${mintSessionId()}`);
+  // The conversation's identity for the kit (its messages not sent, where a first pick's notice
+  // counts, its attachments): its session id, the same before and after it starts.
+  const conversationKey = ensureSession();
+  // Leaving a conversation that never started (nothing was sent): its messages not sent cannot come
+  // back with it, so they become the app's note, with "Open it" (a new conversation with the words).
+  const unsentNow = useRef(props.initialUnsent);
+  unsentNow.current = props.initialUnsent;
+  const started = useRef(Boolean(props.sessionId));
+  if (props.sessionId) started.current = true;
+  const leaveHooks = useRef({ lost: props.onSendLost, change: props.onUnsentChange });
+  leaveHooks.current = { lost: props.onSendLost, change: props.onUnsentChange };
+  useEffect(() => () => {
+    const mine = unsentLeftBehind(unsentNow.current, conversationKey, started.current);
+    if (!mine.length) return;
+    for (const c of mine) leaveHooks.current.lost(c.text, c.reason);
+    leaveHooks.current.change([], conversationKey);
+  }, [conversationKey]);
   // A sentence about the mentions just sent; typing the next message dismisses it.
   const [mentionStatus, setMentionStatus] = useState("");
   const [mentionRouteMissing, setMentionRouteMissing] = useState(false);
@@ -491,8 +501,9 @@ export function Workspace(props: {
       props.onSendWent(text);
       return result;
     } catch (error) {
+      // Not when the kit still holds it in the list (a Retry refused after leaving keeps its bubble).
       const lost = lostReason(error, mounted.current);
-      if (lost !== null) props.onSendLost(text, lost);
+      if (lost !== null && !listHolds(unsentNow.current, conversationKey, text)) props.onSendLost(text, lost);
       throw error;
     }
   };
@@ -570,7 +581,7 @@ export function Workspace(props: {
         onNarrate: (message) => { if (voice.tts_supported) void voice.toggle_tts(message.id || message.content, message.content); },
       } : undefined}
                 artifactFetch={client.fetchGateway}
-                attachmentScope={JSON.stringify([props.readScope,props.sessionId])}
+                attachmentScope={JSON.stringify([props.readScope,conversationKey])}
                 attachmentRun={{runId:props.runId,output:snapshot.run?.output}}
       className="aa-chat"
       messages={withPendingMentions(messages, pendingAnswers && pendingAnswers.anchor === props.runId ? pendingAnswers.entries : [])}
@@ -580,6 +591,8 @@ export function Workspace(props: {
       sendRef={chatSend}
       mentionCandidates={mentionCandidates}
       conversationKey={conversationKey}
+      initialUnsent={props.initialUnsent}
+      onUnsentChange={props.onUnsentChange}
       showErrors={props.showErrors}
       onShowErrorsChange={props.onShowErrorsChange}
       mentionStatus={mentionStatus || null}

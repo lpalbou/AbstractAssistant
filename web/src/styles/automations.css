@@ -33,6 +33,20 @@
 .aa-trust__title { color: var(--aa-amber-text, var(--aa-text)); }
 .aa-trust__note { color: var(--aa-text-muted); font-size: 12px; }
 .aa-approval__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+/* The one-row request (a short pane: panel-chat's AutomationView sets data-short): what is asked,
+ * Approve, Deny, Details; Details opens the whole card (every call, Approve all). */
+.aa-approval__line, .aa-approval__details { display: none; }
+.pc-automation-view[data-short="true"] .aa-approval__details { display: inline-flex; }
+.pc-automation-view[data-short="true"] .aa-approval:not([data-open]) { flex-direction: row; align-items: center; gap: 8px; padding: 4px 4px 4px 12px; }
+.pc-automation-view[data-short="true"] .aa-approval:not([data-open]) :is(.aa-approval__title, .aa-approval__calls, .aa-approval__all) { display: none; }
+.pc-automation-view[data-short="true"] .aa-approval:not([data-open]) .aa-approval__line { display: flex; align-items: baseline; gap: 6px; flex: 1 1 auto; min-width: 0; }
+/* How many calls: never cut. What the first asks: up to two lines (the whole list is the tooltip and Details). */
+.aa-approval__count { flex: none; font-weight: 600; }
+.aa-approval__what { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.pc-automation-view[data-short="true"] .aa-approval:not([data-open]) .aa-approval__actions { flex-wrap: nowrap; flex: none; }
+.pc-automation-view[data-short="true"] .aa-approval:not([data-open]) .aa-approval__approve { order: 1; }
+.pc-automation-view[data-short="true"] .aa-approval:not([data-open]) .aa-approval__deny { order: 2; }
+.pc-automation-view[data-short="true"] .aa-approval:not([data-open]) .aa-approval__details { order: 3; }
 .aa-trust .aa-button { align-self: flex-start; }
 
 /* The New and Edit pages sit on a surface: the kit's Edit form expects one (its sticky bar is

@@ -361,7 +361,14 @@ try {
       if (shots) await page.screenshot({ path: join(shots, `${tag}-page-errors-shown.png`) });
       await errorsLine.locator('[data-action="toggle-errors"]').click();
       await page.getByRole("group", { name: "A run asks for approval" }).waitFor();
+      // On a short pane the request is one row: Details opens the whole card (Approve all).
+      const approvalDetails = page.locator(".aa-approval__details");
+      if (await approvalDetails.isVisible()) {
+        if (shots) await page.screenshot({ path: join(shots, `${tag}-approval-row.png`) });
+        await approvalDetails.click();
+      }
       await page.getByRole("button", { name: "Approve all" }).waitFor();
+      if (await approvalDetails.isVisible()) await approvalDetails.click();
       await page.waitForTimeout(150);
       // An automation reads like a chat: the kit's header card first, the shared thread second,
       // nothing between; no fabricated "[Trigger…" text; each answer has its speaker.

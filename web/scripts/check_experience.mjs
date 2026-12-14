@@ -320,6 +320,14 @@ try {
   assert.equal(await page.locator(".pc-chat-item--unsent").count(), 1);
   assert.equal(calls.starts.length, startsBefore);
   if (shots) await page.screenshot({ path: `${shots}/send-failed.png` });
+  // It survives leaving the conversation (panel-chat onUnsentChange / initialUnsent, the app's list).
+  await page.locator('[data-toolbar="new"]').click();
+  await page.getByRole("heading", { name: "What’s on your mind?" }).waitFor();
+  assert.equal(await page.locator(".pc-chat-item--unsent").count(), 0, "a message not sent shows only in its own conversation");
+  await page.locator(".aa-session").first().click();
+  await unsent.locator('[data-action="retry-send"]').waitFor();
+  assert.equal(await page.locator(".pc-chat-item--unsent").count(), 1);
+  report.failedSendSurvivesLeaving = true;
   // Delete drops it.
   await unsent.locator('[data-action="discard-unsent"]').click();
   await unsent.waitFor({ state: "detached" });

@@ -4,6 +4,7 @@ import type { ChatMessage, ChatMessageCardProps } from "./chat_message_card.js";
 import { type MessageArtifact } from "./message_artifacts.js";
 import { type RunContextReader } from "./run_context.js";
 import { type WorkflowInteraction } from "./workflow_interaction.js";
+import { type WorkflowChatProps } from "./workflow_chat.js";
 import type { GatewayFetch } from "./workspace_browser.js";
 /** The id of a run's user message (its task) and of its answer (or its failure card). */
 export declare const automationTaskMessageId: (runId: string) => string;
@@ -77,6 +78,10 @@ export type AutomationChatProps = {
     renderRunActions?: (row: OccurrenceRow) => React.ReactNode;
     /** The composer's starting height in lines (`AutomationView` asks for 1 on a short pane). */
     composerRows?: number;
+    /** The "Not sent" talk messages the host kept (`WorkflowChat` `initialUnsent`; under the automation's id). */
+    initialUnsent?: WorkflowChatProps["initialUnsent"];
+    /** Told the talk messages that could not be sent, per automation (`WorkflowChat` `onUnsentChange`). */
+    onUnsentChange?: WorkflowChatProps["onUnsentChange"];
     /** Earlier failed runs shown or hidden (default hidden; the newest run always shows; unseen failed runs are hidden and counted as new). */
     showErrors?: boolean;
     onShowErrorsChange?: (show: boolean) => void;

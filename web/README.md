@@ -88,7 +88,7 @@ Published on npm as [`@abstractframework/assistant`](https://www.npmjs.com/packa
 (release history: [CHANGELOG.md](CHANGELOG.md); design: [ADR 0007](../docs/adr/0007_web_assistant.md)).
 Version 0.4.0 hides earlier errors behind one line with **Show**, shows two round buttons while you
 scroll (beginning, end), keeps a message that could not be sent as **Not sent** with **Retry**, and
-lets an automation's runs keep most of the page, on ui-kit 0.9.33 and panel-chat 0.9.18
+lets an automation's runs keep most of the page, on ui-kit 0.9.34 and panel-chat 0.9.19
 ([changelog](CHANGELOG.md#040---2026-12-14)).
 Version 0.3.0 makes an automation read like a chat (one header with its parameters and controls, then
 its runs as messages and answers), with the shared edit form and a header that stays on one row on a

@@ -15,7 +15,9 @@ export declare const AUTOMATION_VIEW_WORDS: {
  * runs (`fixed`: the header, the host's facts, the composer, as measured with the full header) leaves
  * the runs at least `share` of the page's height `pageHeight`.
  */
-export declare function automationHeaderCompact(pageHeight: number, fixed: number, share?: number): boolean;
+export declare function automationHeaderCompact(pageHeight: number, fixed: number, share?: number, wasCompact?: boolean): boolean;
+/** The extra share the runs must have before a compact header comes back full (hysteresis). */
+export declare const AUTOMATION_HEADER_MARGIN = 0.04;
 export type AutomationViewProps = {
     /** The header card's props (`AutomationHeaderCard`). */
     header: AutomationHeaderCardProps;

@@ -7,7 +7,7 @@ import { type WorkflowInteraction } from "./workflow_interaction.js";
 import type { StreamRepliesMode } from "./llm_delta.js";
 import { type AvatarConversationOptions } from "./avatar_conversation.js";
 import { type ChatMentionCandidate, type ChatMentionSent } from "./mentions.js";
-import { type ChatUnsentWords } from "./chat_unsent.js";
+import { type ChatUnsentCopy, type ChatUnsentWords } from "./chat_unsent.js";
 /** What the host's steer door answered (`POST commands {type:"inject_guidance"}`
  * answers `{accepted, duplicate, seq}`; ui-kit `SteerSubmitResult` fits). */
 export type ChatSteerResult = {
@@ -111,6 +111,23 @@ export type WorkflowChatProps = {
     conversationKey?: string;
     /** The words of a message that could not be sent (`CHAT_UNSENT_WORDS`). */
     unsentWords?: Partial<ChatUnsentWords>;
+    /**
+     * The messages that could not be sent, as the host last received them from `onUnsentChange`: read
+     * once, when the chat mounts, so a "Not sent" message survives a remount (a host that mounts one
+     * chat per conversation). Each shows only under its own conversation identity.
+     */
+    initialUnsent?: readonly ChatUnsentCopy[];
+    /**
+     * Told, for one conversation identity at a time, its messages that could not be sent whenever they
+     * change: `(list, conversation)`. One is added on a failed send, its reason changes on a failed
+     * Retry, and it leaves the list when a Retry goes (even after the chat unmounted), when the person
+     * deletes it, or when Edit puts it back in the box. A host keeps a list for all identities,
+     * replacing that identity's part (`kept = [...kept.filter((c) => c.conversation !== conversation),
+     * ...list]`), passes it back as `initialUnsent`, and lets go of what it holds for a message that left
+     * it (a request id kept for a Retry). Chats of different identities can share one list. Drop the
+     * list when the person signs out or another account signs in.
+     */
+    onUnsentChange?: (list: ChatUnsentCopy[], conversation: string) => void;
     /** Authenticated app-origin artifact reads, never model-provided URLs. */
     artifactFetch?: AfGatewayFetch;
     attachmentScope?: string;

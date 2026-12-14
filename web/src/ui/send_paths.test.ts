@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dictationTurn, lostReason, restoredDraftFor } from "./send_paths";
+import { dictationTurn, listHolds, lostReason, restoredDraftFor, unsentLeftBehind } from "./send_paths";
 
 describe("a send that ends after its view was left", () => {
   it("a refusal is kept with its reason; while the view is there the chat shows its own Not sent", () => {
@@ -29,5 +29,17 @@ describe("a lost message's Open it", () => {
     expect(restoredDraftFor({ epoch: 4, text: "Book the train" }, 4)).toBe("Book the train");
     expect(restoredDraftFor({ epoch: 4, text: "Book the train" }, 5)).toBeUndefined();
     expect(restoredDraftFor(null, 4)).toBeUndefined();
+  });
+});
+
+describe("one message, one place", () => {
+  const list = [{ conversation: "s1", text: "Book the train" }, { conversation: "s2", text: "Other" }];
+  it("a refusal after leaving raises no note while the kit still holds the words for that conversation", () => {
+    expect(listHolds(list, "s1", " Book the train ")).toBe(true);
+    expect(listHolds(list, "s2", "Book the train")).toBe(false);
+  });
+  it("leaving a conversation that never started turns its messages not sent into notes; a started one keeps them", () => {
+    expect(unsentLeftBehind(list, "s1", false)).toEqual([list[0]]);
+    expect(unsentLeftBehind(list, "s1", true)).toEqual([]);
   });
 });

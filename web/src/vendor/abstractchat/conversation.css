@@ -615,6 +615,14 @@
   color: var(--bg-primary, #14171d);
 }
 .pc-composer--compact .pc-composer__send--compact:disabled { opacity: .45; }
+/* One line (`rows={1}`): the text and the actions on ONE row (the send button beside the text, not
+ * under it); what comes before the text (chips, mentions) keeps its own full-width line above. */
+.pc-composer.pc-composer--compact[data-one-row] { flex-direction: row; flex-wrap: wrap; align-items: flex-end; column-gap: 4px; }
+.pc-composer--compact[data-one-row] > :not(.pc-composer__textarea):not(.pc-composer__row) { flex: 1 0 100%; }
+/* The text keeps a floor: wide host actions wrap to their own line instead of crushing it. */
+.pc-composer--compact[data-one-row] > .pc-composer__textarea { flex: 1 1 12ch; width: auto; min-width: 12ch; }
+.pc-composer--compact[data-one-row] > .pc-composer__row { flex: none; }
+.pc-composer--compact[data-one-row] .pc-composer__actions { flex: none; }
 .pc-composer--compact .pc-composer__send--compact[aria-busy="true"] > svg { animation: pc-compact-send-spin 1s linear infinite; }
 /* Send and Stop are one button: the arrow and the square cross-fade with a small scale and turn. */
 .pc-composer__morph { position: relative; display: inline-grid; place-items: center; width: 17px; height: 17px; }
@@ -1799,7 +1807,7 @@
     content: "";
     position: absolute;
     inset: 0;
-    background: var(--ui-surface-0, var(--bg-primary));
+    background: var(--pc-thread-bg, var(--ui-surface-0, var(--bg-primary)));
     opacity: 0;
     transition: opacity 0.18s ease;
   }
@@ -1986,13 +1994,16 @@
 @media (pointer: coarse) {
   .pc-auto-foot__action,
   .pc-auto-foot__sent-message > summary,
-  .pc-auto-foot a {
+  .pc-auto-foot a,
+  .pc-auto-foot button {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     min-height: var(--tap-min, 44px);
   }
-  /* Context is a short word: its target is 44px wide as well as tall. */
-  .pc-auto-foot__action { min-width: var(--tap-min, 44px); }
+  /* Context and the host's run actions (`renderRunActions`) are short words: 44px wide as well. */
+  .pc-auto-foot__action,
+  .pc-auto-foot button { min-width: var(--tap-min, 44px); }
 }
 .pc-automation-chat__empty {
   margin: 24px auto;

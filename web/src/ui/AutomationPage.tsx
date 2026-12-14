@@ -1,4 +1,4 @@
-import { AutomationView, automationAnswerMessageId as answerId, renderAutomationText, type RunContextReader } from "@abstractframework/panel-chat";
+import { AutomationView, ChatSendAttempts, automationAnswerMessageId as answerId, renderAutomationText, type ChatUnsentCopy, type RunContextReader } from "@abstractframework/panel-chat";
 import {
   Icon,
   automationToolModes,
@@ -27,8 +27,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AssistantHost } from "../host";
 import type { GatewayClient } from "../gateway/client";
 import { automationTrust, setAutomationTrust } from "../lib/automation_tools";
-import { RUNS_SHOWN, TalkAttempts, mergeRuns, waitingRun, withKeptLive } from "../lib/automations";
+import { RUNS_SHOWN, approvalSummary, approveLabel, keptTalk, mergeRuns, waitingRun, withKeptLive } from "../lib/automations";
 import { LostSendNotes, type LostSend } from "./LostSendNote";
+import { listHolds } from "./send_paths";
 import { answerToolWait, automationErrorText, type Automations } from "./useAutomations";
 
 /** The automation's task (what it is asked each run), from its definition. */
@@ -62,8 +63,11 @@ export function AutomationPage(props: {
   onEdit: () => void;
   /** A conversation was started (about this automation, or a run to answer): open it. */
   onOpenConversation: (sessionId: string, runId: string) => void;
-  /** Earlier failed runs shown (the app's one choice, `useShowErrors`). */
+  /** Earlier failed runs shown (the app's one choice, kept per account: panel-chat `useStoredShowErrors`). */
   showErrors: boolean;
+  /** Messages not sent, every conversation's (the app's one list): a talk not sent survives leaving. */
+  initialUnsent: readonly ChatUnsentCopy[];
+  onUnsentChange: (list: ChatUnsentCopy[], conversation: string) => void;
   onShowErrorsChange: (show: boolean) => void;
   /** A "Talk about its latest run" that failed after this page was left: the app keeps it. */
   onSendLost: (text: string, reason: string) => void;
@@ -85,8 +89,14 @@ export function AutomationPage(props: {
   const [note, setNote] = useState("");
   const [starting, setStarting] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
-  const talks = useRef<TalkAttempts | null>(null);
-  if (!talks.current) talks.current = new TalkAttempts(() => crypto.randomUUID());
+  const [approvalOpen, setApprovalOpen] = useState(false);
+  // "Talk about its latest run": one request id per message and the run it was written for, so a
+  // Retry is the same request at the same run; let go once the message leaves the unsent list.
+  const talks = useRef<ChatSendAttempts<number> | null>(null);
+  if (!talks.current) talks.current = new ChatSendAttempts<number>();
+  const talking = useRef(new Set<string>());
+  const unsentNow = useRef(props.initialUnsent);
+  unsentNow.current = props.initialUnsent;
   const [tools, setTools] = useState<ToolCatalogItem[]>([]);
   const [sources, setSources] = useState<TriggerSourceEntry[]>([]);
   const [trust, setTrust] = useState<string[]>(() => automationTrust(trustScope, props.summary.automation_id));
@@ -285,13 +295,25 @@ export function AutomationPage(props: {
     <div className="aa-chat__notes">
       {props.lostSends.length ? <LostSendNotes lost={props.lostSends} onDismiss={props.onDismissLostSend} /> : null}
       {toolWait && (
-        <div className="aa-approval" role="group" aria-label="A run asks for approval">
+        // On a short pane (panel-chat's AutomationView marks it) the request is ONE row: what is
+        // asked, Approve, Deny and Details (the whole list and Approve all), so the runs keep room.
+        <div className="aa-approval" role="group" aria-label="A run asks for approval" {...(approvalOpen ? { "data-open": "true" } : {})}>
           <p className="aa-approval__title">A run asks to:</p>
-          <ul>{calls.map((c, i) => <li key={i}>{describeToolCall(c).sentence}</li>)}</ul>
+          {(() => {
+            const sum = approvalSummary(calls.map((c) => describeToolCall(c).sentence));
+            return (
+              <p className="aa-approval__line" title={sum.all}>
+                {sum.count ? <span className="aa-approval__count">{sum.count}</span> : null}
+                <span className="aa-approval__what">{sum.first}</span>
+              </p>
+            );
+          })()}
+          <ul className="aa-approval__calls">{calls.map((c, i) => <li key={i}>{describeToolCall(c).sentence}</li>)}</ul>
           <div className="aa-approval__actions">
-            <button type="button" className="aa-button" disabled={answering} onClick={() => void decide(false)}>Deny</button>
-            {widened && <button type="button" className="aa-button" disabled={answering} onClick={() => void decide(true, true)}>Approve all</button>}
-            <button type="button" className="aa-button aa-button--primary" disabled={answering} onClick={() => void decide(true)}>Approve</button>
+            <button type="button" className="aa-button aa-approval__deny" disabled={answering} onClick={() => void decide(false)}>Deny</button>
+            {widened && <button type="button" className="aa-button aa-approval__all" disabled={answering} onClick={() => void decide(true, true)}>Approve all</button>}
+            <button type="button" className="aa-button aa-button--primary aa-approval__approve" disabled={answering} onClick={() => void decide(true)}>{approveLabel(calls.length)}</button>
+            <button type="button" className="aa-link aa-approval__details" aria-expanded={approvalOpen} onClick={() => setApprovalOpen((o) => !o)}>{approvalOpen ? "Less" : "Details"}</button>
           </div>
         </div>
       )}
@@ -358,17 +380,26 @@ export function AutomationPage(props: {
           messageProps,
           showErrors: props.showErrors,
           onShowErrorsChange: props.onShowErrorsChange,
+          initialUnsent: props.initialUnsent,
+          onUnsentChange: (list, conversation) => {
+            props.onUnsentChange(list, conversation);
+            if (conversation === id) talks.current!.retain(keptTalk(id, list, talking.current));
+          },
           onTalk: async (text, index) => {
             // A Retry asks the run the words were written for, with the first attempt's request id.
-            const a = talks.current!.attempt(id, index, text);
+            const a = talks.current!.attempt(id, text, index);
+            talking.current.add(a.key);
             try {
-              const s = await api.discuss(id, { occurrence_index: a.index, prompt: text, request_id: a.requestId });
+              const s = await api.discuss(id, { occurrence_index: a.data, prompt: text, request_id: a.requestId });
               talks.current!.done(a.key);
               props.onSendWent(text);
               props.onOpenConversation(s.session_id, s.run_id);
             } catch (e) {
-              if (!mounted.current) props.onSendLost(text, automationErrorText(e));
+              // Not when the kit still holds it in the list (a Retry refused after leaving keeps its bubble).
+              if (!mounted.current && !listHolds(unsentNow.current, id, text)) props.onSendLost(text, automationErrorText(e));
               throw e;
+            } finally {
+              talking.current.delete(a.key);
             }
           },
           readRunContext,

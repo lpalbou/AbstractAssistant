@@ -27,3 +27,15 @@ export function dictationTurn(said: string, draft: string, autoSend: boolean, ca
 export function restoredDraftFor(restored: { epoch: number; text: string } | null, epoch: number): string | undefined {
   return restored && restored.epoch === epoch ? restored.text : undefined;
 }
+
+/** Whether the app's list of messages not sent still holds these words for this conversation (the
+ * kit keeps its bubble: no second note for the same message). */
+export function listHolds(list: readonly { conversation: string; text: string }[], conversation: string, text: string): boolean {
+  return list.some((c) => c.conversation === conversation && c.text.trim() === text.trim());
+}
+
+/** Leaving a conversation: its messages not sent that cannot come back with it (it never started, so
+ * no view will show its identity again), to be kept as the app's note. A started one keeps them. */
+export function unsentLeftBehind<C extends { conversation: string }>(list: readonly C[], conversation: string, started: boolean): C[] {
+  return started ? [] : list.filter((c) => c.conversation === conversation);
+}

@@ -2229,115 +2229,118 @@ var ChatComposer = React4.forwardRef(function ChatComposer2(props, ref) {
     onClick: () => pick(c),
     children: [_jsx9(ChatAuthorMark, { mark: c.kind, look: c.avatar, initial: c.name, size: 22 }), _jsxs6("span", { className: "pc-mention-option__text", children: [_jsx9("span", { className: "pc-mention-option__name", children: c.name }), c.hint ? _jsx9("span", { className: "pc-mention-option__hint", children: c.hint }) : null] }), _jsx9("span", { className: "pc-mention-option__kind", children: c.kind })]
   }, mentionKey(c))) }) : _jsx9("div", { className: "pc-mention-empty", role: "status", children: shown.status === "loading" ? "Looking for names\u2026" : shown.status === "error" ? "The names could not be loaded." : alreadyPicked ? "Already mentioned." : shown.query ? `No name matches \u201C${shown.query}\u201D.` : "No one to mention here." }) }) : null;
-  return _jsxs6("div", { className: ["pc-composer", compact ? "pc-composer--compact" : "", props.className].filter(Boolean).join(" "), children: [props.leading, mentionLines, _jsx9("textarea", {
-    id: props.textareaId,
-    ref: setTextarea,
-    className: ["pc-composer__textarea", props.textareaClassName].filter(Boolean).join(" "),
-    value: props.value,
-    onChange: (e) => {
-      if (mentionsOn) {
-        const field = e.target;
-        const at = typeof field.selectionEnd === "number" ? field.selectionEnd : field.selectionStart;
-        setCaret(typeof field.selectionStart === "number" ? field.selectionStart : null);
-        edited(field.value, typeof at === "number" ? at : null, String(e.nativeEvent?.inputType || ""));
-      }
-      props.onChange(e.target.value);
-    },
-    rows: rows2,
-    // The textarea auto-grows (CSS field-sizing) from `rows` lines up to a
-    // viewport-relative cap; the row count reaches the CSS as a variable.
-    style: { ["--pc-composer-rows"]: String(rows2) },
-    spellCheck: false,
-    autoCorrect: "off",
-    autoCapitalize: "off",
-    autoComplete: "off",
-    placeholder: props.placeholder || "",
-    "aria-label": props.ariaLabel || props.placeholder || "Message",
-    "aria-describedby": [props.ariaDescribedBy, overlay ? mirrorDescription : ""].filter(Boolean).join(" ") || void 0,
-    ...mentionsOn ? {
-      "aria-autocomplete": "list",
-      ...open && shown.items.length ? { "aria-controls": listId } : {},
-      ...open && activeIndex >= 0 ? { "aria-activedescendant": optionId(activeIndex) } : {},
-      ...overlay ? { "data-mention-overlay": "" } : {},
-      ...overlay && composing ? { "data-composing": "" } : {},
-      onSelect: (e) => {
-        keepOffChips(e.currentTarget);
-        setCaret(e.currentTarget.selectionStart);
+  return (
+    // One line (`rows={1}`, a short pane): the actions sit beside the text, one row in all.
+    _jsxs6("div", { className: ["pc-composer", compact ? "pc-composer--compact" : "", props.className].filter(Boolean).join(" "), ...compact && rows2 === 1 ? { "data-one-row": "" } : {}, children: [props.leading, mentionLines, _jsx9("textarea", {
+      id: props.textareaId,
+      ref: setTextarea,
+      className: ["pc-composer__textarea", props.textareaClassName].filter(Boolean).join(" "),
+      value: props.value,
+      onChange: (e) => {
+        if (mentionsOn) {
+          const field = e.target;
+          const at = typeof field.selectionEnd === "number" ? field.selectionEnd : field.selectionStart;
+          setCaret(typeof field.selectionStart === "number" ? field.selectionStart : null);
+          edited(field.value, typeof at === "number" ? at : null, String(e.nativeEvent?.inputType || ""));
+        }
+        props.onChange(e.target.value);
       },
-      onFocus: (e) => {
-        setFocused(true);
-        setCaret(e.currentTarget.selectionStart);
-      },
-      onBlur: () => setFocused(false),
-      onCopy: (e) => copyChips(e, false),
-      onCut: (e) => copyChips(e, true),
-      onCompositionStart: () => {
-        composingRef.current = true;
-        setComposing(true);
-      },
-      onCompositionEnd: () => {
-        composingRef.current = false;
-        setComposing(false);
-      }
-    } : {},
-    disabled,
-    autoFocus: Boolean(props.autoFocus),
-    onPaste: (e) => {
-      props.onPaste?.(e);
-      if (e.defaultPrevented || !mentionsOn || !e.clipboardData)
-        return;
-      const plain = e.clipboardData.getData("text/plain");
-      const chips = mentionsFromClipboard(e.clipboardData.getData(MENTION_CLIPBOARD_TYPE), plain);
-      if (!chips)
-        return;
-      e.preventDefault();
-      const field = e.currentTarget;
-      typeIn(plain, chips, { from: field.selectionStart, to: field.selectionEnd });
-    },
-    onKeyDown: (e) => {
-      if (mentionsOn && (e.key === "Backspace" || e.key === "Delete") && !(e.nativeEvent.isComposing || e.keyCode === 229)) {
+      rows: rows2,
+      // The textarea auto-grows (CSS field-sizing) from `rows` lines up to a
+      // viewport-relative cap; the row count reaches the CSS as a variable.
+      style: { ["--pc-composer-rows"]: String(rows2) },
+      spellCheck: false,
+      autoCorrect: "off",
+      autoCapitalize: "off",
+      autoComplete: "off",
+      placeholder: props.placeholder || "",
+      "aria-label": props.ariaLabel || props.placeholder || "Message",
+      "aria-describedby": [props.ariaDescribedBy, overlay ? mirrorDescription : ""].filter(Boolean).join(" ") || void 0,
+      ...mentionsOn ? {
+        "aria-autocomplete": "list",
+        ...open && shown.items.length ? { "aria-controls": listId } : {},
+        ...open && activeIndex >= 0 ? { "aria-activedescendant": optionId(activeIndex) } : {},
+        ...overlay ? { "data-mention-overlay": "" } : {},
+        ...overlay && composing ? { "data-composing": "" } : {},
+        onSelect: (e) => {
+          keepOffChips(e.currentTarget);
+          setCaret(e.currentTarget.selectionStart);
+        },
+        onFocus: (e) => {
+          setFocused(true);
+          setCaret(e.currentTarget.selectionStart);
+        },
+        onBlur: () => setFocused(false),
+        onCopy: (e) => copyChips(e, false),
+        onCut: (e) => copyChips(e, true),
+        onCompositionStart: () => {
+          composingRef.current = true;
+          setComposing(true);
+        },
+        onCompositionEnd: () => {
+          composingRef.current = false;
+          setComposing(false);
+        }
+      } : {},
+      disabled,
+      autoFocus: Boolean(props.autoFocus),
+      onPaste: (e) => {
+        props.onPaste?.(e);
+        if (e.defaultPrevented || !mentionsOn || !e.clipboardData)
+          return;
+        const plain = e.clipboardData.getData("text/plain");
+        const chips = mentionsFromClipboard(e.clipboardData.getData(MENTION_CLIPBOARD_TYPE), plain);
+        if (!chips)
+          return;
+        e.preventDefault();
         const field = e.currentTarget;
-        if (field && field.selectionStart === field.selectionEnd) {
-          const chip = mentionAtCaret(field.value, mentionsRef.current, field.selectionStart, e.key === "Backspace" ? "before" : "after");
-          if (chip)
-            field.setSelectionRange(chip.start, mentionEnd(chip));
+        typeIn(plain, chips, { from: field.selectionStart, to: field.selectionEnd });
+      },
+      onKeyDown: (e) => {
+        if (mentionsOn && (e.key === "Backspace" || e.key === "Delete") && !(e.nativeEvent.isComposing || e.keyCode === 229)) {
+          const field = e.currentTarget;
+          if (field && field.selectionStart === field.selectionEnd) {
+            const chip = mentionAtCaret(field.value, mentionsRef.current, field.selectionStart, e.key === "Backspace" ? "before" : "after");
+            if (chip)
+              field.setSelectionRange(chip.start, mentionEnd(chip));
+          }
         }
+        if (open && !(e.nativeEvent.isComposing || e.keyCode === 229)) {
+          const count2 = shown.items.length;
+          if ((e.key === "ArrowDown" || e.key === "ArrowUp") && count2) {
+            e.preventDefault();
+            setActive(moveMentionActive(activeIndex, count2, e.key === "ArrowDown" ? 1 : -1));
+            return;
+          }
+          if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey && activeIndex >= 0) {
+            e.preventDefault();
+            pick(shown.items[activeIndex]);
+            return;
+          }
+          if (e.key === "Enter" && !e.shiftKey && !unavailable && shown.status === "loading") {
+            e.preventDefault();
+            return;
+          }
+          if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            setDismissedAt(trigger ? trigger.start : null);
+            return;
+          }
+        }
+        if (e.key !== "Enter" || e.shiftKey)
+          return;
+        if (props.submitKey === "mod-enter" && !e.ctrlKey && !e.metaKey)
+          return;
+        if (e.nativeEvent.isComposing || e.keyCode === 229)
+          return;
+        e.preventDefault();
+        if (!can_submit)
+          return;
+        submit();
       }
-      if (open && !(e.nativeEvent.isComposing || e.keyCode === 229)) {
-        const count2 = shown.items.length;
-        if ((e.key === "ArrowDown" || e.key === "ArrowUp") && count2) {
-          e.preventDefault();
-          setActive(moveMentionActive(activeIndex, count2, e.key === "ArrowDown" ? 1 : -1));
-          return;
-        }
-        if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey && activeIndex >= 0) {
-          e.preventDefault();
-          pick(shown.items[activeIndex]);
-          return;
-        }
-        if (e.key === "Enter" && !e.shiftKey && !unavailable && shown.status === "loading") {
-          e.preventDefault();
-          return;
-        }
-        if (e.key === "Escape") {
-          e.preventDefault();
-          e.stopPropagation();
-          setDismissedAt(trigger ? trigger.start : null);
-          return;
-        }
-      }
-      if (e.key !== "Enter" || e.shiftKey)
-        return;
-      if (props.submitKey === "mod-enter" && !e.ctrlKey && !e.metaKey)
-        return;
-      if (e.nativeEvent.isComposing || e.keyCode === 229)
-        return;
-      e.preventDefault();
-      if (!can_submit)
-        return;
-      submit();
-    }
-  }), _jsxs6("div", { className: "pc-composer__row", children: [_jsxs6("div", { className: "pc-composer__actions", children: [props.onAttach ? _jsxs6("button", { type: "button", className: compact ? "pc-composer__icon-action" : "pc-composer__icon-action pc-workflow-chat__icon-button", "aria-label": props.attachLabel || "Attach files", "data-af-tip": props.attachLabel || "Attach files", "aria-busy": props.attachPending || void 0, disabled: disabled || props.attachDisabled || props.attachPending, onClick: props.onAttach, children: [_jsx9(Icon5, { name: props.attachPending ? "loader" : compact ? "plus" : "paperclip", size: 16 }), _jsx9("span", { className: compact ? "pc-sr-only" : void 0, children: props.attachPending ? "Attaching\u2026" : props.attachLabel || "Attach" })] }) : null, props.actions] }), props.trailingActions ? _jsx9("div", { className: "pc-composer__trailing", children: props.trailingActions }) : null, _jsx9("button", { type: "button", className: [props.sendButtonClassName || "pc-btn", compact ? "pc-composer__send--compact" : ""].filter(Boolean).join(" "), "aria-label": compact ? stopMode ? stopSpec?.label || "Stop" : sendLabel : void 0, "data-af-tip": compact ? stopMode ? stopping ? "Stopping\u2026" : stopSpec?.label || "Stop" : sendLabel : void 0, "aria-busy": compact ? stopMode ? stopping : busy : void 0, "data-mode": stopSpec ? stopping ? "stopping" : stopMode ? "stop" : "send" : void 0, disabled: stopMode ? disabled || stopping : !can_submit, onClick: () => stopMode ? stopSpec?.onStop() : submit(), children: compact ? stopSpec ? _jsxs6("span", { className: "pc-composer__morph", "aria-hidden": "true", children: [_jsx9(Icon5, { name: "send", size: 17 }), _jsx9(Icon5, { name: "stop", size: 17 }), _jsx9(Icon5, { name: "loader", size: 17 })] }) : _jsx9(Icon5, { name: busy ? "loader" : "send", size: 17 }) : sendLabel })] }), overlay ? _jsx9("div", { ref: mirror, className: "pc-composer__mirror", "aria-hidden": "true", "data-composing": composing ? "" : void 0, children: mirrorText }) : null, overlay ? _jsx9("span", { id: mirrorDescription, className: "pc-sr-only", children: inText.map((m) => `mention: ${m.name}`).join(", ") }) : null, mentionList, props.overlay] });
+    }), _jsxs6("div", { className: "pc-composer__row", children: [_jsxs6("div", { className: "pc-composer__actions", children: [props.onAttach ? _jsxs6("button", { type: "button", className: compact ? "pc-composer__icon-action" : "pc-composer__icon-action pc-workflow-chat__icon-button", "aria-label": props.attachLabel || "Attach files", "data-af-tip": props.attachLabel || "Attach files", "aria-busy": props.attachPending || void 0, disabled: disabled || props.attachDisabled || props.attachPending, onClick: props.onAttach, children: [_jsx9(Icon5, { name: props.attachPending ? "loader" : compact ? "plus" : "paperclip", size: 16 }), _jsx9("span", { className: compact ? "pc-sr-only" : void 0, children: props.attachPending ? "Attaching\u2026" : props.attachLabel || "Attach" })] }) : null, props.actions] }), props.trailingActions ? _jsx9("div", { className: "pc-composer__trailing", children: props.trailingActions }) : null, _jsx9("button", { type: "button", className: [props.sendButtonClassName || "pc-btn", compact ? "pc-composer__send--compact" : ""].filter(Boolean).join(" "), "aria-label": compact ? stopMode ? stopSpec?.label || "Stop" : sendLabel : void 0, "data-af-tip": compact ? stopMode ? stopping ? "Stopping\u2026" : stopSpec?.label || "Stop" : sendLabel : void 0, "aria-busy": compact ? stopMode ? stopping : busy : void 0, "data-mode": stopSpec ? stopping ? "stopping" : stopMode ? "stop" : "send" : void 0, disabled: stopMode ? disabled || stopping : !can_submit, onClick: () => stopMode ? stopSpec?.onStop() : submit(), children: compact ? stopSpec ? _jsxs6("span", { className: "pc-composer__morph", "aria-hidden": "true", children: [_jsx9(Icon5, { name: "send", size: 17 }), _jsx9(Icon5, { name: "stop", size: 17 }), _jsx9(Icon5, { name: "loader", size: 17 })] }) : _jsx9(Icon5, { name: busy ? "loader" : "send", size: 17 }) : sendLabel })] }), overlay ? _jsx9("div", { ref: mirror, className: "pc-composer__mirror", "aria-hidden": "true", "data-composing": composing ? "" : void 0, children: mirrorText }) : null, overlay ? _jsx9("span", { id: mirrorDescription, className: "pc-sr-only", children: inText.map((m) => `mention: ${m.name}`).join(", ") }) : null, mentionList, props.overlay] })
+  );
 });
 
 // dist/chat_thread.js
@@ -3481,6 +3484,25 @@ var CHAT_UNSENT_WORDS = {
   /** Delete's tooltip. */
   discardHint: "Remove this message"
 };
+function unsentCopy(e) {
+  if (!e.conversation.startsWith("key:"))
+    return null;
+  return { id: e.id, conversation: e.conversation.slice(4), text: e.text, mentions: e.mentions.map((m) => ({ ...m })), route: e.route, reason: e.reason, after: e.after };
+}
+function unsentFromCopy(c) {
+  const mentions = Array.isArray(c.mentions) ? c.mentions : [];
+  return {
+    id: String(c.id),
+    conversation: `key:${c.conversation}`,
+    text: String(c.text ?? ""),
+    chips: mentions.map((m) => ({ id: m.id, name: m.name, kind: m.kind, ...typeof m.start === "number" ? { start: m.start } : {} })),
+    mentions,
+    route: c.route?.kind === "steer" ? { kind: "steer", mode: c.route.mode === "queue" ? "queue" : "guide" } : { kind: "send" },
+    reason: String(c.reason ?? ""),
+    sending: false,
+    after: typeof c.after === "string" ? c.after : null
+  };
+}
 function unsentStep(list, step) {
   if (step.type === "failed") {
     const at2 = list.findIndex((e) => e.id === step.entry.id);
@@ -4820,7 +4842,31 @@ function WorkflowChat(props) {
   const [cancelPending, setCancelPending] = useState18(false);
   const [attachPending, setAttachPending] = useState18(false);
   const [error, setError] = useState18(null);
-  const [unsent, setUnsent] = useState18([]);
+  const [unsent, setUnsent] = useState18(() => Array.isArray(props.initialUnsent) ? props.initialUnsent.map(unsentFromCopy) : []);
+  const reportedRef = useRef14(null);
+  const onUnsentChangeRef = useRef14(props.onUnsentChange);
+  onUnsentChangeRef.current = props.onUnsentChange;
+  const reportUnsent = (list) => {
+    const by = /* @__PURE__ */ new Map();
+    for (const e of list) {
+      const c = unsentCopy(e);
+      if (c)
+        by.set(c.conversation, [...by.get(c.conversation) || [], c]);
+    }
+    const first = reportedRef.current === null;
+    const before = reportedRef.current ?? /* @__PURE__ */ new Map();
+    const next = /* @__PURE__ */ new Map();
+    for (const [k, v] of by)
+      next.set(k, JSON.stringify(v));
+    reportedRef.current = next;
+    if (first)
+      return;
+    for (const k of /* @__PURE__ */ new Set([...before.keys(), ...next.keys()])) {
+      if (before.get(k) !== next.get(k))
+        onUnsentChangeRef.current?.(by.get(k) ?? [], k);
+    }
+  };
+  useEffect17(() => reportUnsent(unsent), [unsent]);
   const unsentRef = useRef14(unsent);
   unsentRef.current = unsent;
   const stepUnsent = (step) => setUnsent((list) => unsentStep(list, step));
@@ -5040,7 +5086,8 @@ function WorkflowChat(props) {
     const sentPayload = retry2 ? retry2.mentions : given ? given.mentions ?? [] : sentMentions(text6);
     const list = Array.isArray(props.messages) ? props.messages : [];
     const entry = retry2 ?? {
-      id: `unsent:${++unsentSeq.current}`,
+      // Unique across mounts (copies a host keeps come back with their ids).
+      id: `unsent:${Date.now().toString(36)}:${++unsentSeq.current}`,
       conversation: asked,
       text: text6,
       chips: mentionsInText(text6, held),
@@ -5099,6 +5146,8 @@ function WorkflowChat(props) {
       }
       if (retry2) {
         stepUnsent({ type: "sent", id: retry2.id });
+        if (!mountedRef.current)
+          reportUnsent(unsentRef.current.filter((e) => e.id !== retry2.id));
         const keep = unsentMentionsOf(result);
         if (keep?.length && current()) {
           const names = new Set(keep.map((m) => `${m.kind}:${m.id}`));

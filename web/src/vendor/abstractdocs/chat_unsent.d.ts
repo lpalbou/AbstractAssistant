@@ -48,6 +48,27 @@ export type UnsentSend = {
     /** The id of the thread's last message when it was sent (it shows right after it); null = the thread was empty. */
     after: string | null;
 };
+/**
+ * A message that could not be sent, as a host keeps it between mounts (`WorkflowChat`
+ * `onUnsentChange` / `initialUnsent`): plain data, under the conversation identity it was written in
+ * (`conversationKey`, else `mentionSessionKey`, else `attachmentScope`). Only messages of a keyed
+ * conversation are reported.
+ */
+export type ChatUnsentCopy = {
+    id: string;
+    /** The conversation identity it belongs to: shown and retried only there. */
+    conversation: string;
+    text: string;
+    mentions: ChatMentionSent[];
+    route: UnsentSend["route"];
+    reason: string;
+    /** The id of the thread's last message when it was sent; null = the thread was empty. */
+    after: string | null;
+};
+/** The host's copy of a kept message (null for one of an unkeyed conversation: it cannot be told apart later). */
+export declare function unsentCopy(e: UnsentSend): ChatUnsentCopy | null;
+/** A kept message from the host's copy (its chips are its mentions; never sending). */
+export declare function unsentFromCopy(c: ChatUnsentCopy): UnsentSend;
 export type UnsentStep = {
     type: "failed";
     entry: UnsentSend;

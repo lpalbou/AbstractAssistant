@@ -6,7 +6,7 @@ export { chatAuthorOf, chatAuthorView, type ChatAuthor, type ChatAuthorKind, typ
 export { ChatAuthorMark, type ChatAuthorMarkProps } from "./author_mark.js";
 export { ChatMentionChip, MENTION_CARD_REST_MS, type ChatMentionChipProps } from "./mention_chip.js";
 export { ChatThread, CHAT_ERROR_WORDS, CHAT_JUMP_WORDS, chatHiddenErrors, type ChatErrorWords, type ChatThreadProps } from "./chat_thread.js";
-export { CHAT_UNSENT_WORDS, type ChatUnsent, type ChatUnsentWords } from "./chat_unsent.js";
+export { CHAT_UNSENT_WORDS, type ChatUnsent, type ChatUnsentCopy, type ChatUnsentWords } from "./chat_unsent.js";
 export { ChatMessageCard, type ChatMessage, type ChatAttachment, } from "./chat_message_card.js";
 export { ToolActivity, ToolActivityGroup } from "./tool_activity.js";
 export { WorkingDots } from "./working_dots.js";
