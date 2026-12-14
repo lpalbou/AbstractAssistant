@@ -5,6 +5,8 @@ changed for users and contributors; design history lives in `docs/adr/` and `doc
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-14
+
 ### Added
 
 - **Go to the beginning or the latest while you scroll a chat.** Scrolling the conversation or an

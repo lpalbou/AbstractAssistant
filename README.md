@@ -77,6 +77,9 @@ repository version you use into your agent's skills directory.
 
 ## What's new
 
+0.21.0 shows two small round buttons while you scroll the conversation or an automation's runs, to go
+to the beginning or to the latest message. See the [0.21.0 release notes](CHANGELOG.md#0210---2026-12-14).
+
 0.20.0 lets you change everything about an automation from the desktop Assistant, including the provider,
 model and reasoning it runs on, and restart one that hit a problem (with AbstractGateway 0.25.0 such an
 automation comes back by itself). See the [0.20.0 release notes](CHANGELOG.md#0200---2026-11-29).

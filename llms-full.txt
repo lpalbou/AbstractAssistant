@@ -194,6 +194,9 @@ repository version you use into your agent's skills directory.
 
 ## What's new
 
+0.21.0 shows two small round buttons while you scroll the conversation or an automation's runs, to go
+to the beginning or to the latest message. See the [0.21.0 release notes](CHANGELOG.md#0210---2026-12-14).
+
 0.20.0 lets you change everything about an automation from the desktop Assistant, including the provider,
 model and reasoning it runs on, and restart one that hit a problem (with AbstractGateway 0.25.0 such an
 automation comes back by itself). See the [0.20.0 release notes](CHANGELOG.md#0200---2026-11-29).
@@ -3450,6 +3453,8 @@ All notable changes to AbstractAssistant are documented in this file. Entries de
 changed for users and contributors; design history lives in `docs/adr/` and `docs/backlog/`.
 
 ## [Unreleased]
+
+## [0.21.0] - 2026-12-14
 
 ### Added
 
@@ -9171,7 +9176,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "abstractassistant"
-version = "0.20.0"
+version = "0.21.0"
 description = "A gateway-native macOS menu-bar assistant for AbstractFramework: a compact palette, voice questions, automations and a small CLI over AbstractGateway"
 readme = "README.md"
 requires-python = ">=3.10"
